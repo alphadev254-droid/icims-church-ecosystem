@@ -151,7 +151,7 @@ export const attendanceService = {
     if (params?.export) return data;
     return data.data;
   },
-  create: async (dto: CreateAttendanceDto): Promise<AttendanceRecord> => {
+  create: async (dto: CreateAttendanceDto & { ticketRosterOnly?: true }): Promise<AttendanceRecord> => {
     const { data } = await apiClient.post('/attendance', dto);
     return data.data;
   },

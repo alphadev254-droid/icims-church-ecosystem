@@ -3,12 +3,14 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { attendanceService, type AttendanceParticipant } from '@/services/attendance';
 import { useRole } from '@/hooks/useRole';
+import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AddAttendeesDialog } from '@/components/attendance/AddAttendeesDialog';
+import { AttendanceQrDialog } from '@/components/attendance/AttendanceQrDialog';
 import { ArrowLeft, Camera, CheckCircle2, Loader2, QrCode, Search, ShieldAlert, UserPlus, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -16,11 +18,17 @@ type ScannerStatus = 'idle' | 'starting' | 'scanning' | 'unsupported' | 'error';
 
 export default function AttendanceScanner() {
   const { id = '' } = useParams();
+  return <AttendanceScannerPanel id={id} />;
+}
+
+export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; ticketEventId?: string }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { hasPermission } = useRole();
+  const { user } = useAuth();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const cameraRequestRef = useRef(0);
   const frameRef = useRef<number | null>(null);
   const scanningRef = useRef(false);
   const scanBusyRef = useRef(false);
@@ -33,7 +41,8 @@ export default function AttendanceScanner() {
   const [recent, setRecent] = useState<AttendanceParticipant | null>(null);
   const [cameraError, setCameraError] = useState('');
   const [addVisitorOpen, setAddVisitorOpen] = useState(false);
-  const [scanMode, setScanMode] = useState<'member' | 'ticket'>('member');
+  const [qrControlsOpen, setQrControlsOpen] = useState(false);
+  const [scanMode, setScanMode] = useState<'member' | 'ticket'>(ticketEventId ? 'ticket' : 'member');
 
   const canUpdate = hasPermission('attendance:update');
 
@@ -64,6 +73,7 @@ export default function AttendanceScanner() {
   }, [record, scannerSessionActive]);
 
   const stopCamera = () => {
+    cameraRequestRef.current += 1;
     scanningRef.current = false;
     if (frameRef.current) {
       cancelAnimationFrame(frameRef.current);
@@ -91,6 +101,7 @@ export default function AttendanceScanner() {
       qc.invalidateQueries({ queryKey: ['attendance'] });
       qc.invalidateQueries({ queryKey: ['attendance-detail', id] });
       qc.invalidateQueries({ queryKey: ['attendance-participants', id] });
+      if (record?.eventId) qc.invalidateQueries({ queryKey: ['event-tickets', record.eventId] });
       window.setTimeout(() => setRecent(null), 2000);
     },
     onError: (err: any) => {
@@ -147,6 +158,7 @@ export default function AttendanceScanner() {
 
     setStatus('starting');
     setCameraError('');
+    const requestId = ++cameraRequestRef.current;
 
     try {
       const detector = new BarcodeDetectorCtor({ formats: ['qr_code'] });
@@ -154,10 +166,14 @@ export default function AttendanceScanner() {
         video: { facingMode: { ideal: 'environment' } },
         audio: false,
       });
+      if (requestId !== cameraRequestRef.current || !videoRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
-      if (!videoRef.current) return;
       videoRef.current.srcObject = stream;
       await videoRef.current.play();
+      if (requestId !== cameraRequestRef.current) return;
       scanningRef.current = true;
       setStatus('scanning');
 
@@ -167,16 +183,18 @@ export default function AttendanceScanner() {
           if (videoRef.current.readyState >= 2) {
             const codes = await detector.detect(videoRef.current);
             const value = codes?.[0]?.rawValue;
-            if (value) handleDetected(value);
+            if (value && requestId === cameraRequestRef.current) handleDetected(value);
           }
         } catch {
           // Keep scanning; camera frames can occasionally fail detection.
         }
-        frameRef.current = requestAnimationFrame(tick);
+        if (requestId === cameraRequestRef.current) frameRef.current = requestAnimationFrame(tick);
       };
 
       frameRef.current = requestAnimationFrame(tick);
     } catch (err: any) {
+      if (requestId !== cameraRequestRef.current) return;
+      stopCamera();
       setStatus('error');
       setCameraError(err?.message || 'Could not open camera');
     }
@@ -208,33 +226,38 @@ export default function AttendanceScanner() {
     <div className="mx-auto max-w-3xl space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
-          <Button variant="ghost" size="icon" onClick={() => navigate(`/dashboard/attendance/${id}`)}>
+          {!ticketEventId && <Button variant="ghost" size="icon" onClick={() => navigate(`/dashboard/attendance/${id}`)}>
             <ArrowLeft className="h-4 w-4" />
-          </Button>
+          </Button>}
           <div>
-            <h1 className="font-heading text-2xl font-bold">Scan Attendee QR</h1>
+            {ticketEventId ? <h2 className="font-heading text-lg font-bold">Scan Attendee QR</h2> : <h1 className="font-heading text-2xl font-bold">Scan Attendee QR</h1>}
             <p className="text-sm text-muted-foreground">
               {isLoading ? 'Loading attendance...' : `${record?.serviceType || 'Attendance'} - ${record?.church?.name || 'Church'}`}
             </p>
           </div>
         </div>
+        <div className="flex flex-wrap gap-2">
+        {ticketEventId && record && (
+          <Button variant="outline" onClick={() => setQrControlsOpen(true)}>QR Controls</Button>
+        )}
         {status === 'scanning' || status === 'starting' ? (
           <Button variant="outline" onClick={stopCamera}>
             <XCircle className="mr-2 h-4 w-4" /> Cancel Scan
           </Button>
         ) : (
-          <Button onClick={startCamera}>
+          <Button onClick={startCamera} disabled={Boolean(ticketEventId && (!record || !scannerSessionActive))}>
             <Camera className="mr-2 h-4 w-4" /> Open Camera
           </Button>
         )}
+        </div>
       </div>
 
       {record?.eventId && (
         <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted p-1">
-          <Button type="button" variant={scanMode === 'ticket' ? 'default' : 'ghost'} onClick={() => setScanMode('ticket')}>
+          <Button type="button" variant={scanMode === 'ticket' ? 'default' : 'ghost'} onClick={() => { if (scanMode !== 'ticket') { stopCamera(); setScanMode('ticket'); } }}>
             Ticket QR
           </Button>
-          <Button type="button" variant={scanMode === 'member' ? 'default' : 'ghost'} onClick={() => setScanMode('member')}>
+          <Button type="button" variant={scanMode === 'member' ? 'default' : 'ghost'} onClick={() => { if (scanMode !== 'member') { stopCamera(); setScanMode('member'); } }}>
             Member QR
           </Button>
         </div>
@@ -286,6 +309,19 @@ export default function AttendanceScanner() {
         </CardContent>
       </Card>
 
+      {ticketEventId && scanMode === 'ticket' && (
+        <form className="flex flex-wrap gap-2" onSubmit={event => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const value = new FormData(form).get('ticket');
+          if (typeof value !== 'string' || !value.trim()) return;
+          handleDetected(value);
+          form.reset();
+        }}>
+          <Input name="ticket" aria-label="Ticket number" placeholder="Enter ticket number" className="min-w-40 flex-1" required />
+          <Button type="submit" disabled={!record || !scannerSessionActive || scanMemberQr.isPending}>Check in ticket</Button>
+        </form>
+      )}
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Search Member</CardTitle>
@@ -361,6 +397,9 @@ export default function AttendanceScanner() {
         </CardContent>
       </Card>
 
+      {record && qrControlsOpen && (
+        <AttendanceQrDialog record={record} subdomain={user?.subdomain} canUpdate={canUpdate} onClose={() => setQrControlsOpen(false)} />
+      )}
       {record && (
         <AddAttendeesDialog
           record={record}
