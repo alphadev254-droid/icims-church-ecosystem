@@ -36,6 +36,7 @@ export interface AttendanceRecord {
   serviceType: string;
   notes?: string;
   eventId?: string;
+  event?: { id: string; title: string; requiresTicket: boolean } | null;
   serviceId?: string | null;
   service?: { id: string; title: string; type?: string | null; startsAt: string } | null;
   createdAt?: string;
@@ -71,6 +72,8 @@ export interface AttendanceParticipant {
     id: string;
     ticketNumber: string;
     categoryName?: string | null;
+    attendeeAffiliation?: string | null;
+    attendeeChurchName?: string | null;
     status?: string;
     attended?: boolean;
     attendedAt?: string | null;
@@ -145,14 +148,31 @@ export interface CreateAttendanceDto {
   visitors?: AttendanceVisitor[];
 }
 
+type AttendanceListFilters = { serviceType?: string; churchId?: string; startDate?: string; endDate?: string };
+type AttendanceListPage = { data: AttendanceRecord[]; pagination: { page: number; limit: number; total: number; totalPages: number } };
+
+async function getAttendanceHistory(params: AttendanceListFilters & { kind: 'service' | 'event'; eventId?: string }, signal?: AbortSignal) {
+  const records: AttendanceRecord[] = [];
+  let page = 1;
+  let totalPages = 1;
+  do {
+    const { data } = await apiClient.get<AttendanceListPage>('/attendance', { params: { ...params, page, limit: 200 }, signal });
+    records.push(...data.data);
+    totalPages = data.pagination?.totalPages ?? 1;
+    page += 1;
+  } while (page <= totalPages);
+  return records;
+}
+
 export const attendanceService = {
-  getAll: async (params?: { serviceType?: string; churchId?: string; startDate?: string; endDate?: string; limit?: number; page?: number; export?: boolean }): Promise<AttendanceRecord[] | { data: AttendanceRecord[]; pagination: { page: number; limit: number; total: number; totalPages: number } }> => {
+  getHistory: getAttendanceHistory,
+  getAll: async (params?: AttendanceListFilters & { limit?: number; page?: number; export?: boolean }): Promise<AttendanceRecord[] | AttendanceListPage> => {
     const { data } = await apiClient.get('/attendance', { params });
     // export=true now returns pagination wrapper; non-export returns data directly
     if (params?.export) return data;
     return data.data;
   },
-  create: async (dto: CreateAttendanceDto & { ticketRosterOnly?: true }): Promise<AttendanceRecord> => {
+  create: async (dto: CreateAttendanceDto & { ticketRosterOnly?: true; startOnly?: true }): Promise<AttendanceRecord> => {
     const { data } = await apiClient.post('/attendance', dto);
     return data.data;
   },

@@ -32,7 +32,9 @@ import { decimalInputProps, sanitizeDecimalInput } from '@/lib/numeric-input';
 import { useHasFeature } from '@/hooks/usePackageFeatures';
 import { PACKAGE_FEATURES } from '@/lib/package-features';
 import { TicketCategoryPicker } from '@/components/events/TicketCategoryPicker';
+import { TicketAffiliationFields, useTicketAffiliation } from '@/components/events/TicketAffiliation';
 import { formatTicketPrice } from '@/lib/ticket-categories';
+import { formatTicketAffiliation } from '@/lib/ticket-affiliation';
 
 const ticketSchema = z.object({
   attendeeType: z.enum(['member', 'guest']).default('member'),
@@ -46,7 +48,6 @@ const ticketSchema = z.object({
   useExistingTransaction: z.boolean().optional(),
   existingTransactionId: z.string().optional(),
   amount: z.number().optional(),
-  currency: z.enum(['MWK', 'KES']).optional(),
   transactionStatus: z.enum(['pending', 'completed', 'failed']).optional(),
   paymentMethod: z.enum(['cash', 'mobile_money', 'card', 'bank_transfer']).optional(),
   reference: z.string().trim().max(191).optional(),
@@ -100,7 +101,6 @@ export default function EventTicketsPage() {
       attendeeType: 'member' as const,
       useExistingTransaction: false,
       amount: 0,
-      currency: 'MWK' as const,
       transactionStatus: 'completed' as const,
       paymentMethod: 'cash' as const,
     },
@@ -109,6 +109,7 @@ export default function EventTicketsPage() {
   const useExistingTransaction = watch('useExistingTransaction');
   const attendeeType = watch('attendeeType');
   const selectedChurchId = watch('churchId');
+  const affiliation = useTicketAffiliation(id, createOpen && attendeeType === 'guest', 'manual');
 
   const { data: unallocatedTransactions = [] } = useQuery({
     queryKey: ['unallocated-transactions', id],
@@ -162,6 +163,8 @@ export default function EventTicketsPage() {
       if (categories.length && !categories.some(category => !category.archivedAt && category.id === data.categoryId)) {
         throw new Error('Choose a ticket category.');
       }
+      const isGuest = data.attendeeType === 'guest';
+      if (isGuest && !affiliation.value) throw new Error('Choose the attendee’s church affiliation.');
       const payload = data.useExistingTransaction
         ? { 
             eventId: id!,
@@ -181,9 +184,9 @@ export default function EventTicketsPage() {
             guestName: data.guestName,
             guestEmail: data.guestEmail,
             guestPhone: data.guestPhone,
+            affiliation: isGuest ? affiliation.value : undefined,
             ticketStatus: data.ticketStatus, 
             amount: data.amount || 0, 
-            currency: data.currency || 'MWK', 
             transactionStatus: data.transactionStatus || 'completed', 
             paymentMethod: data.paymentMethod || 'cash', 
             reference: data.reference, 
@@ -206,10 +209,11 @@ export default function EventTicketsPage() {
       qc.invalidateQueries({ queryKey: ['event', id] });
       setCreateOpen(false);
       reset();
+      affiliation.reset();
     },
     onError: (err: any) => {
       console.error('Error creating ticket:', err.response?.data);
-      toast.error(err.response?.data?.message || 'Failed to create ticket');
+      toast.error(err.response?.data?.message || err.message || 'Failed to create ticket');
     },
   });
 
@@ -266,6 +270,7 @@ export default function EventTicketsPage() {
               attendee: t.isGuest ? (t.guestName || 'Guest') : `${t.user?.firstName} ${t.user?.lastName}`,
               email: t.isGuest ? (t.guestEmail || '') : '',
               church: t.church?.name || '',
+              affiliation: formatTicketAffiliation(t),
               type: t.isGuest ? 'Guest' : 'Member',
               status: t.status,
               amount: t.unitPriceMinor == null ? t.transaction?.baseAmount ?? t.transaction?.amount ?? 0 : t.unitPriceMinor / 100,
@@ -279,7 +284,8 @@ export default function EventTicketsPage() {
               { label: 'Category', key: 'category' },
               { label: 'Attendee', key: 'attendee' },
               { label: 'Email', key: 'email' },
-              { label: 'Church', key: 'church' },
+              { label: 'Event / payment church', key: 'church' },
+              { label: 'Attendee affiliation', key: 'affiliation' },
               { label: 'Type', key: 'type' },
               { label: 'Status', key: 'status' },
               { label: 'Amount', key: 'amount' },
@@ -290,7 +296,9 @@ export default function EventTicketsPage() {
             pdfTitle={`Event Tickets - ${event?.title || 'Report'}`}
           />
           {canCreate && event?.requiresTicket && (
-          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+          <Dialog open={createOpen} onOpenChange={open => {
+            if (!createMutation.isPending) setCreateOpen(open);
+          }}>
             <DialogTrigger asChild>
               <Button className="bg-accent text-accent-foreground hover:bg-accent/90 gap-2 h-8 text-xs sm:h-9 sm:text-sm">
                 <Plus className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> Create Ticket
@@ -366,9 +374,9 @@ export default function EventTicketsPage() {
                   ) : (
                     <>
                       <div className="col-span-2">
-                        <Label className="text-xs sm:text-sm">Church *</Label>
+                        <Label htmlFor="manual-ticket-issuing-church" className="text-xs sm:text-sm">Issuing church *</Label>
                         <Select value={selectedChurchId || (eventChurches.length === 1 ? eventChurches[0].id : undefined)} onValueChange={v => setValue('churchId', v)}>
-                          <SelectTrigger className="h-8 text-xs sm:h-10 sm:text-sm"><SelectValue placeholder="Select church" /></SelectTrigger>
+                          <SelectTrigger id="manual-ticket-issuing-church" className="h-8 text-xs sm:h-10 sm:text-sm"><SelectValue placeholder="Select the church issuing the ticket" /></SelectTrigger>
                           <SelectContent>
                             {eventChurches.map((church: any) => (
                               <SelectItem key={church.id} value={church.id}>{church.name}</SelectItem>
@@ -376,6 +384,7 @@ export default function EventTicketsPage() {
                           </SelectContent>
                         </Select>
                       </div>
+                      <div className="col-span-2"><TicketAffiliationFields selection={affiliation} disabled={createMutation.isPending} staff /></div>
                       <div className="col-span-2 sm:col-span-1">
                         <Label htmlFor="manual-ticket-name" className="text-xs sm:text-sm">Guest Name *</Label>
                         <Input id="manual-ticket-name" maxLength={120} {...register('guestName')} className="h-8 text-xs sm:h-10 sm:text-sm" />
@@ -439,16 +448,9 @@ export default function EventTicketsPage() {
                     <Input id="manual-ticket-amount" {...decimalInputProps} step="0.01" {...register('amount', { valueAsNumber: true })} onInput={sanitizeDecimalInput} className="h-8 text-xs sm:h-10 sm:text-sm" />
                   </div>}
 
-                  {!categories.length && <div>
-                    <Label htmlFor="manual-ticket-currency" className="text-xs sm:text-sm">Currency *</Label>
-                    <Select defaultValue="MWK" onValueChange={v => setValue('currency', v as any)}>
-                      <SelectTrigger id="manual-ticket-currency" className="h-8 text-xs sm:h-10 sm:text-sm"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="MWK">MWK</SelectItem>
-                        <SelectItem value="KES">KES</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>}
+                  {!categories.length && <p className="self-end text-sm text-muted-foreground">
+                    Currency: {event?.currency === 'KSH' ? 'KES' : event?.currency || 'Ministry currency'}
+                  </p>}
 
                   <div>
                     <Label className="text-xs sm:text-sm">Transaction Status *</Label>
@@ -488,7 +490,7 @@ export default function EventTicketsPage() {
                   )}
                 </div>
                 
-                <Button type="submit" disabled={createMutation.isPending || (categories.length > 0 && !categoryId)} className="w-full h-8 text-xs sm:h-10 sm:text-sm">
+                <Button type="submit" disabled={createMutation.isPending || (categories.length > 0 && !categoryId) || (attendeeType === 'guest' && !affiliation.value)} className="w-full h-8 text-xs sm:h-10 sm:text-sm">
                   {createMutation.isPending ? 'Creating...' : 'Create Ticket'}
                 </Button>
               </form>
@@ -571,7 +573,7 @@ export default function EventTicketsPage() {
               <tr>
                 <th className="text-left p-3 text-xs sm:text-sm font-medium">Ticket #</th>
                 <th className="text-left p-3 text-xs sm:text-sm font-medium">Attendee</th>
-                <th className="text-left p-3 text-xs sm:text-sm font-medium">Church</th>
+                <th className="text-left p-3 text-xs sm:text-sm font-medium">Event church</th>
                 <th className="text-left p-3 text-xs sm:text-sm font-medium">Type</th>
                 <th className="text-left p-3 text-xs sm:text-sm font-medium">Status</th>
                 <th className="text-left p-3 text-xs sm:text-sm font-medium">Amount</th>
@@ -593,10 +595,13 @@ export default function EventTicketsPage() {
                     </td>
                     <td className="p-3 text-xs sm:text-sm whitespace-nowrap">
                       {ticket.isGuest ? (ticket.guestName || 'Guest') : `${ticket.user?.firstName} ${ticket.user?.lastName}`}
+                      {ticket.attendeeAffiliation && <p className="max-w-56 whitespace-normal text-xs text-muted-foreground">{formatTicketAffiliation(ticket)}</p>}
                     </td>
                     <td className="p-3 text-xs sm:text-sm whitespace-nowrap">{ticket.church?.name || '-'}</td>
                     <td className="p-3 text-xs sm:text-sm">
-                      {ticket.isGuest
+                      {ticket.attendeeAffiliation ? (
+                        <span className="rounded bg-muted px-2 py-1 text-xs">{ticket.attendeeAffiliation === 'guest' ? 'Guest' : 'Self-reported member'}</span>
+                      ) : ticket.isGuest
                         ? <span className="px-2 py-1 rounded text-xs bg-purple-100 text-purple-800">Guest</span>
                         : <span className="px-2 py-1 rounded text-xs bg-blue-100 text-blue-800">Member</span>
                       }

@@ -87,6 +87,7 @@ const schema = z.object({
   isFree: z.boolean().default(true),
   ticketPrice: z.number().nullable().optional(),
   ticketCategories: ticketCategoriesInput.optional(),
+  replaceOverallTicketCap: z.literal(true).optional(),
   currency: z.enum(['MWK', 'KES']).optional(),
   totalTickets: z.preprocess(
     (val) =>
@@ -325,6 +326,14 @@ function EventForm({
   const scopeType = watch('scopeType');
   const selectedChurchIds = watch('churchIds') || [];
   const requiresTicket = watch('requiresTicket');
+  const marketChurchId = scopeType === 'all_churches' ? undefined : scopeType === 'selected_churches' ? selectedChurchIds[0] || churchId : churchId;
+  const market = useQuery({
+    queryKey: ['event-ticket-currency', marketChurchId],
+    queryFn: () => eventsService.getTicketCurrency(marketChurchId),
+    enabled: Boolean(requiresTicket && (marketChurchId || scopeType === 'all_churches')),
+    retry: false,
+  });
+  const ticketCurrency = market.data?.currency;
   const isFree = watch('isFree');
   const imageUrl = watch('imageUrl');
   const deliveryMode = watch('deliveryMode') || 'now';
@@ -364,7 +373,17 @@ function EventForm({
   };
 
   const handleFormSubmit = async (values: FormValues) => {
+    if (values.requiresTicket && !ticketCurrency) {
+      toast.error('Select a church and confirm the ministry currency before saving.');
+      return;
+    }
+    delete values.currency;
     if (values.ticketCategories?.length) {
+      if (defaultValues?.totalTickets && !values.replaceOverallTicketCap) {
+        toast.error('Confirm that the categories should replace the overall ticket limit.');
+        return;
+      }
+      delete values.totalTickets;
       const active = values.ticketCategories.filter(category => !category.archived);
       if (active.length) {
         values.isFree = active.every(category => category.priceMinor === 0);
@@ -410,6 +429,11 @@ function EventForm({
   };
 
   const busy = isPending || isUploading;
+  const categoryList = watch('ticketCategories') ?? [];
+  const activeCategories = categoryList.filter(category => !category.archived);
+  const categoryCapacity = activeCategories.some(category => category.capacity == null)
+    ? 'Unlimited'
+    : activeCategories.reduce((total, category) => total + (category.capacity ?? 0), 0).toLocaleString();
 
   return (
     <form
@@ -931,17 +955,8 @@ function EventForm({
                 />
               </div>
               <div>
-                <Label htmlFor="event-legacy-ticket-currency" className="text-xs sm:text-sm">Currency</Label>
-                <Select
-                  value={watch('currency') ?? 'MWK'}
-                  onValueChange={(v) => setValue('currency', v as FormValues['currency'], { shouldValidate: true })}
-                >
-                  <SelectTrigger id="event-legacy-ticket-currency" className="h-8 text-xs sm:h-10 sm:text-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="MWK">MWK</SelectItem>
-                    <SelectItem value="KES">KES</SelectItem>
-                  </SelectContent>
-                </Select>
+                <p className="text-sm font-medium">Ministry currency</p>
+                <p className="text-sm text-muted-foreground">{ticketCurrency ?? 'Select a church'}</p>
               </div>
             </div>
           )}
@@ -950,19 +965,23 @@ function EventForm({
             categories={watch('ticketCategories') ?? []}
             onChange={categories => setValue('ticketCategories', categories, { shouldDirty: true })}
             allowPaid={canUseOnlinePayments}
-            currency={watch('currency') ?? 'MWK'}
+            currency={ticketCurrency}
           />
-          {!!watch('ticketCategories')?.length && canUseOnlinePayments && (
-            <div className="space-y-1">
-              <Label htmlFor="ticket-category-currency">Ticket currency</Label>
-              <Select value={watch('currency') ?? 'MWK'} onValueChange={value => setValue('currency', value as 'MWK' | 'KES')}>
-                <SelectTrigger id="ticket-category-currency"><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="MWK">MWK</SelectItem><SelectItem value="KES">KES</SelectItem></SelectContent>
-              </Select>
-            </div>
-          )}
+          {market.isError && <p className="text-sm text-destructive">Could not load the ministry currency. <Button type="button" variant="link" onClick={() => void market.refetch()}>Retry</Button></p>}
 
-          <div>
+          {categoryList.length ? (
+            <div className="space-y-2 rounded-md border bg-muted/30 p-3 text-sm">
+              <p className="font-medium">Total ticket capacity: {categoryCapacity}</p>
+              <p className="text-muted-foreground">Calculated from active categories.</p>
+              {!!defaultValues?.totalTickets && (
+                <label className="flex cursor-pointer items-start gap-2">
+                  <input type="checkbox" className="mt-1" checked={watch('replaceOverallTicketCap') === true}
+                    onChange={event => setValue('replaceOverallTicketCap', event.target.checked ? true : undefined, { shouldDirty: true })} />
+                  Replace the existing overall limit of {defaultValues.totalTickets.toLocaleString()} with category limits.
+                </label>
+              )}
+            </div>
+          ) : <div>
             <Label htmlFor="event-total-tickets" className="text-xs sm:text-sm">
               Total Tickets <span className="text-muted-foreground text-xs">(optional)</span>
             </Label>
@@ -974,7 +993,7 @@ function EventForm({
               onInput={e => sanitizeDigitsInput(e)}
               className="h-8 text-xs sm:h-10 sm:text-sm"
             />
-          </div>
+          </div>}
 
           <div>
             <Label htmlFor="event-ticket-cutoff" className="text-xs sm:text-sm">
@@ -1626,8 +1645,8 @@ export default function EventsPage() {
                         </DropdownMenuItem>
                       )}
                       {canBookResources && event.status !== 'cancelled' && event.recordType !== 'scheduled_source' && <DropdownMenuItem className="gap-2" onClick={() => setBookingActivity({ type: 'event', id: event.id, churchId: event.churchId, title: event.title, startsAt: `${event.date.slice(0, 10)}T${event.time}:00`, endsAt: event.endTime ? `${event.endDate.slice(0, 10)}T${event.endTime}:00` : undefined })}>Book resources</DropdownMenuItem>}
-                      {hasPermission('attendance:create') && (event.requiresTicket ? hasEventAttendanceFeature : hasAttendanceFeature) && (
-                        <DropdownMenuItem className="gap-2" onClick={() => navigate(event.requiresTicket ? `/dashboard/event-attendance?eventId=${event.id}` : `/dashboard/attendance?eventId=${event.id}`)}>
+                      {hasPermission('attendance:read') && hasAttendanceFeature && hasEventAttendanceFeature && (
+                        <DropdownMenuItem className="gap-2" onClick={() => navigate(`/dashboard/attendance?tab=events&eventId=${encodeURIComponent(event.id)}`)}>
                           <QrCode className="h-4 w-4" /> Add attendance
                         </DropdownMenuItem>
                       )}

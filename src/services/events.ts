@@ -1,6 +1,11 @@
 import apiClient from '@/lib/api-client';
 import type { TicketCategory, TicketCategoryInput } from '@/lib/ticket-categories';
 
+export type TicketAffiliation =
+  | { type: 'listed_member' | 'ministry_member'; churchId: string }
+  | { type: 'guest'; churchName: string | null };
+type AffiliationBranch = { id: string; name: string };
+
 export interface RecurrenceRulePayload {
   frequency?: 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
   interval?: number;
@@ -83,6 +88,7 @@ export interface CreateEventDto {
   isFree?: boolean;
   ticketPrice?: number;
   ticketCategories?: TicketCategoryInput[];
+  replaceOverallTicketCap?: true;
   currency?: 'MWK' | 'KSH' | 'KES';
   totalTickets?: number;
   imageUrl?: string;
@@ -98,8 +104,21 @@ export interface CreateEventDto {
 }
 
 export type UpdateEventDto = Partial<CreateEventDto>;
+export type EventOption = { id: string; title: string; date: string; time: string; churchId: string; requiresTicket: boolean; status: string };
 
 export const eventsService = {
+  getTicketAffiliations: async (eventId: string): Promise<{ listed: AffiliationBranch[]; other: AffiliationBranch[] }> => {
+    const { data } = await apiClient.get(`/payments/guest-ticket/${encodeURIComponent(eventId)}/affiliations`);
+    return data.data;
+  },
+  getManualTicketAffiliations: async (eventId: string): Promise<{ listed: AffiliationBranch[]; other: AffiliationBranch[] }> => {
+    const { data } = await apiClient.get(`/events/${encodeURIComponent(eventId)}/manual-ticket/affiliations`);
+    return data.data;
+  },
+  getTicketCurrency: async (churchId?: string): Promise<{ currency: 'KES' | 'MWK' }> => {
+    const { data } = await apiClient.get('/events/ticket-currency', { params: { churchId } });
+    return data.data;
+  },
   getAll: async (churchId?: string, params?: { startDate?: string; endDate?: string; status?: string }): Promise<ChurchEvent[]> => {
     const queryParams: any = {};
     if (churchId) queryParams.churchId = churchId;
@@ -110,8 +129,8 @@ export const eventsService = {
     return data.data;
   },
   // Lightweight list for dropdowns — returns flat array of { id, title, date, time, churchId }
-  getSimple: async (): Promise<{ id: string; title: string; date: string; time: string; churchId: string; requiresTicket: boolean }[]> => {
-    const { data } = await apiClient.get('/events/select');
+  getSimple: async (params?: { status?: 'all' | 'completed'; eventId?: string }): Promise<EventOption[]> => {
+    const { data } = await apiClient.get('/events/select', { params });
     return data.data;
   },
   getOne: async (id: string): Promise<ChurchEvent> => {
@@ -148,6 +167,7 @@ export const eventsService = {
   createManualTicket: async (eventId: string, dto: {
     categoryId?: string;
     attendeeType?: 'member' | 'guest';
+    affiliation?: TicketAffiliation;
     memberId?: string;
     churchId?: string;
     guestName?: string;
@@ -202,6 +222,7 @@ export const eventsService = {
   },
   purchaseGuestTicket: async (dto: {
     eventId: string;
+    affiliation: TicketAffiliation;
     categoryId?: string;
     churchId?: string;
     guestName: string;

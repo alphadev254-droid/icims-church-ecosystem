@@ -21,6 +21,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Plus, ClipboardList, TrendingUp, Users, Trash2, Lock, Pencil, Link2, Copy, CalendarClock, Ban, XCircle, Power, QrCode, UserPlus, Eye, Camera, MoreHorizontal } from 'lucide-react';
 import { ExportImportButtons } from '@/components/ExportImportButtons';
 import { toast } from 'sonner';
@@ -32,11 +33,17 @@ import { AddAttendeesDialog } from '@/components/attendance/AddAttendeesDialog';
 import { digitsInputProps, digitsOnly, sanitizeDigitsInput } from '@/lib/numeric-input';
 import { ViewAttendanceDialog } from '@/components/attendance/ViewAttendanceDialog';
 import { apiErrorMessage, isForbiddenError } from '@/lib/api-error';
+import { PACKAGE_FEATURES } from '@/lib/package-features';
+import { EventTicketAttendance, type TicketAttendanceEvent } from '@/components/attendance/EventTicketAttendance';
+
+type AttendanceTarget = 'service' | 'event';
+const HISTORY_PAGE_SIZE = 25;
 
 export default function AttendancePage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [startQrOpen, setStartQrOpen] = useState(false);
-  const [startQrServiceType, setStartQrServiceType] = useState('Sunday Service');
+  const [historyPage, setHistoryPage] = useState(1);
+  const [rosterEvent, setRosterEvent] = useState<TicketAttendanceEvent | null>(null);
   const [selectedServiceId, setSelectedServiceId] = useState('');
   const [startQrEventId, setStartQrEventId] = useState('');
   const [startQrDate, setStartQrDate] = useState(() => toDateTimeLocalInputValue(new Date()));
@@ -65,24 +72,32 @@ export default function AttendancePage() {
   const [appliedFilters, setAppliedFilters] = useState({ church: 'all', serviceType: 'all', startDate: '', endDate: '' });
   const { hasPermission } = useRole();
   const hasAttendanceFeature = useHasFeature('attendance_tracking');
+  const hasEventAttendance = useHasFeature(PACKAGE_FEATURES.EVENT_ATTENDANCE);
+  const hasEventReports = useHasFeature(PACKAGE_FEATURES.EVENT_REPORTS);
+  const canCreate = hasPermission('attendance:create') && hasAttendanceFeature;
+  const canViewRoster = hasEventReports && hasPermission('tickets:read');
   const user = useAuthStore(state => state.user);
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const linkedEventId = searchParams.get('eventId');
   const linkedServiceId = searchParams.get('serviceId');
   const linkedAttendanceMode = searchParams.get('mode');
+  const attendanceTarget: AttendanceTarget = !linkedServiceId && (linkedEventId || searchParams.get('tab') === 'events') ? 'event' : 'service';
+  const isEventAttendance = attendanceTarget === 'event';
+  const canStartAttendance = canCreate && (!isEventAttendance || hasEventAttendance);
 
-  const { data: allRecords = [], isLoading } = useQuery({
-    queryKey: ['attendance', appliedFilters.church, appliedFilters.serviceType, appliedFilters.startDate, appliedFilters.endDate],
-    queryFn: () => {
-      const params: any = {};
-      if (appliedFilters.church !== 'all') params.churchId = appliedFilters.church;
-      if (appliedFilters.serviceType !== 'all') params.serviceType = appliedFilters.serviceType;
-      if (appliedFilters.startDate) params.startDate = appliedFilters.startDate;
-      if (appliedFilters.endDate) params.endDate = appliedFilters.endDate;
-      return attendanceService.getAll(params);
-    },
+  const historyFilters = {
+    kind: attendanceTarget,
+    churchId: appliedFilters.church === 'all' ? undefined : appliedFilters.church,
+    serviceType: isEventAttendance || appliedFilters.serviceType === 'all' ? undefined : appliedFilters.serviceType,
+    startDate: appliedFilters.startDate || undefined,
+    endDate: appliedFilters.endDate || undefined,
+  };
+  const { data: allRecords = [], isLoading, isError: historyError, refetch: refetchHistory } = useQuery({
+    queryKey: ['attendance', historyFilters],
+    queryFn: ({ signal }) => attendanceService.getHistory(historyFilters, signal),
+    enabled: hasAttendanceFeature,
     staleTime: STALE_TIME.DEFAULT,
   });
 
@@ -91,9 +106,15 @@ export default function AttendancePage() {
     queryFn: churchesService.getSelectable,
   });
 
-  const { data: events = [] } = useQuery({
-    queryKey: ['events-select'],
-    queryFn: eventsService.getSimple,
+  const { data: events = [], isLoading: eventsLoading, isError: eventsError, refetch: refetchEvents } = useQuery({
+    queryKey: ['attendance-event-options'],
+    queryFn: () => eventsService.getSimple({ status: 'all' }),
+    enabled: hasAttendanceFeature && isEventAttendance,
+  });
+  const { data: linkedEvent } = useQuery({
+    queryKey: ['attendance-event-option', linkedEventId],
+    queryFn: async () => (await eventsService.getSimple({ status: 'all', eventId: linkedEventId! }))[0] ?? null,
+    enabled: isEventAttendance && Boolean(linkedEventId) && !events.some(event => event.id === linkedEventId),
   });
   const { data: services = [], isLoading: servicesLoading, isError: servicesError, error: servicesQueryError, refetch: refetchServices } = useQuery({
     queryKey: ['services'],
@@ -113,20 +134,30 @@ export default function AttendancePage() {
       .join(', ');
   };
   useEffect(() => {
-    if (!linkedEventId) return;
-    setStartQrServiceType('Event');
+    if (!linkedEventId || !hasEventAttendance || !canCreate || !linkedAttendanceMode) return;
     setStartQrEventId(linkedEventId);
-    setDialogOpen(true);
-  }, [linkedEventId]);
-  useEffect(() => {
-    if (!linkedServiceId) return;
-    setSelectedServiceId(linkedServiceId);
-    setStartQrServiceType('Sunday Service');
     setDialogOpen(linkedAttendanceMode !== 'qr');
     setStartQrOpen(linkedAttendanceMode === 'qr');
-  }, [linkedServiceId, linkedAttendanceMode]);
+  }, [linkedEventId, linkedAttendanceMode, hasEventAttendance, canCreate]);
+  useEffect(() => {
+    if (!linkedServiceId || linkedEventId || !canCreate) return;
+    setSelectedServiceId(linkedServiceId);
+    setDialogOpen(linkedAttendanceMode !== 'qr');
+    setStartQrOpen(linkedAttendanceMode === 'qr');
+  }, [linkedServiceId, linkedEventId, linkedAttendanceMode, canCreate]);
+  useEffect(() => setHistoryPage(1), [attendanceTarget, linkedEventId, appliedFilters]);
 
-  const records = allRecords;
+  const records = isEventAttendance && linkedEventId ? allRecords.filter(record => record.eventId === linkedEventId) : allRecords;
+  const totalPages = Math.max(1, Math.ceil(records.length / HISTORY_PAGE_SIZE));
+  const currentPage = Math.min(historyPage, totalPages);
+  const pageRecords = records.slice((currentPage - 1) * HISTORY_PAGE_SIZE, currentPage * HISTORY_PAGE_SIZE);
+  const visibleEvent = events.find(event => event.id === linkedEventId) ?? linkedEvent;
+  const eventOptions = new Map<string, { id: string; title: string }>();
+  for (const event of events) eventOptions.set(event.id, event);
+  for (const record of allRecords) {
+    if (record.event) eventOptions.set(record.event.id, record.event);
+  }
+  if (visibleEvent) eventOptions.set(visibleEvent.id, visibleEvent);
   const serviceTypes = Array.from(new Set([
     ...services.map(service => service.type || service.title),
     ...records.map(record => record.serviceType),
@@ -170,11 +201,16 @@ export default function AttendancePage() {
 
   const createAttendanceMutation = useMutation({
     mutationFn: attendanceService.create,
-    onSuccess: () => {
+    onSuccess: (record, request) => {
       toast.success('Manual attendance started');
       qc.invalidateQueries({ queryKey: ['attendance'] });
       qc.invalidateQueries({ queryKey: ['services'] });
       setDialogOpen(false);
+      if (request.eventId) {
+        const event = startEvents.find(option => option.id === request.eventId);
+        if (event?.requiresTicket && canViewRoster) setRosterEvent(event);
+        else if (canUpdate) setAddAttendeesRecord(record);
+      }
     },
     onError: (err: any) => toast.error(err.response?.data?.message || 'Failed to record attendance'),
   });
@@ -226,7 +262,6 @@ export default function AttendancePage() {
     },
     onError: (err: any) => toast.error(err.response?.data?.message || 'Failed to generate link'),
   });
-  const canCreate = hasPermission('attendance:create') && hasAttendanceFeature;
   const canUpdate = hasPermission('attendance:update') && hasAttendanceFeature;
   const canDelete = hasPermission('attendance:update') && hasAttendanceFeature;
   const servicePickerStatus = servicesLoading ? (
@@ -244,6 +279,62 @@ export default function AttendancePage() {
       <Link to="/dashboard/services" className="font-medium text-primary underline" onClick={() => { setDialogOpen(false); setStartQrOpen(false); }}>Create a service</Link> to start attendance.
     </p>
   ) : null;
+
+  const startEvents = [...events, ...(linkedEvent ? [linkedEvent] : [])]
+    .filter(event => event.status !== 'cancelled');
+  const selectedEvent = startEvents.find(event => event.id === startQrEventId);
+  const targetReady = isEventAttendance
+    ? hasEventAttendance && Boolean(selectedEvent)
+    : availableServices.some(service => service.id === selectedServiceId);
+
+  function openAttendanceStart(mode: 'manual' | 'qr') {
+    setSelectedServiceId('');
+    setStartQrEventId(linkedEventId ?? '');
+    setStartQrDate(toDateTimeLocalInputValue(new Date()));
+    setStartQrUntil('');
+    setDialogOpen(mode === 'manual');
+    setStartQrOpen(mode === 'qr');
+  }
+
+  function renderAttendanceTarget(mode: 'manual' | 'qr', disabled: boolean) {
+    const activityId = `${mode}-attendance-activity`;
+    return (
+      <>
+        {isEventAttendance ? (
+          <div className="space-y-1.5">
+            <Label htmlFor={activityId}>Event</Label>
+            <Select value={startQrEventId} onValueChange={setStartQrEventId} disabled={disabled || !startEvents.length}>
+              <SelectTrigger id={activityId}><SelectValue placeholder="Select an event" /></SelectTrigger>
+              <SelectContent>
+                {startEvents.map(event => <SelectItem key={event.id} value={event.id}>{event.title} · {event.date.slice(0, 10)}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {eventsLoading && <p className="text-xs text-muted-foreground" role="status">Loading events…</p>}
+            {eventsError && <Button type="button" size="sm" variant="outline" onClick={() => void refetchEvents()}>Retry loading events</Button>}
+            {!eventsLoading && !eventsError && !startEvents.length && <p className="text-xs text-muted-foreground">No published events are available.</p>}
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <Label htmlFor={activityId}>Service</Label>
+            <Select value={selectedServiceId} onValueChange={setSelectedServiceId} disabled={disabled || !availableServices.length}>
+              <SelectTrigger id={activityId}><SelectValue placeholder="Select a scheduled service" /></SelectTrigger>
+              <SelectContent>
+                {availableServices.map(service => (
+                  <SelectItem key={service.id} value={service.id}>{service.title} · {serviceChurchNames(service) || service.church?.name} · {new Date(service.startsAt).toLocaleString()}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {servicePickerStatus}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  function selectEventFilter(eventId: string) {
+    setHistoryPage(1);
+    setSearchParams(eventId ? { tab: 'events', eventId } : { tab: 'events' });
+  }
 
   if (!hasAttendanceFeature) {
     return (
@@ -264,7 +355,8 @@ export default function AttendancePage() {
     );
   }
 
-  const totalServices = records.length;
+  const totalRecords = records.length;
+  const activityLabel = isEventAttendance ? 'Event' : 'Service';
   const totalAttendees = records.reduce((s, r) => s + r.totalAttendees, 0);
   const getVisitorCount = (record: any) => record.trueVisitors ?? record.newVisitors ?? 0;
   const getMinistryMemberGuestCount = (record: any) => record.ministryMemberGuests ?? 0;
@@ -273,8 +365,12 @@ export default function AttendancePage() {
   const totalMinistryMemberGuests = records.reduce((s, r) => s + getMinistryMemberGuestCount(r), 0);
   const totalNewConverts = records.reduce((s, r) => s + ((r as any).newConverts ?? 0), 0);
   const totalFirstTimeVisitors = records.reduce((s, r) => s + getFirstTimeVisitorCount(r), 0);
-  const avgAttendance = totalServices ? Math.round(totalAttendees / totalServices) : 0;
-  const attendanceLinks = myLinks.filter((link: any) => link.type === 'attendance' || link.type === 'attendance_scanner');
+  const avgAttendance = totalRecords ? Math.round(totalAttendees / totalRecords) : 0;
+  const attendanceLinks = myLinks.filter(link => {
+    if (link.type !== 'attendance' && link.type !== 'attendance_scanner') return false;
+    if (isEventAttendance) return link.attendance?.some(record => linkedEventId ? record.eventId === linkedEventId : Boolean(record.eventId));
+    return !link.attendance?.length || link.attendance.some(record => !record.eventId);
+  });
   const filteredAttendanceLinks = attendanceLinks.filter((link: any) => {
     const expired = link.expiresAt ? new Date(link.expiresAt).getTime() < Date.now() : false;
     if (linkFilter === 'active') return link.isActive && !expired;
@@ -285,18 +381,25 @@ export default function AttendancePage() {
   });
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="font-heading text-2xl font-bold">Attendance</h1>
-          <p className="text-sm text-muted-foreground">{totalServices} attendance records</p>
-        </div>
+    <Tabs className="space-y-6" value={attendanceTarget} onValueChange={value => setSearchParams(value === 'event' ? { tab: 'events' } : {})}>
+      <div className="space-y-4">
+        <h1 className="font-heading text-2xl font-bold">Attendance</h1>
+          <TabsList className="grid w-full grid-cols-2 sm:w-auto sm:inline-grid">
+            <TabsTrigger value="service" className="text-xs sm:text-sm">Service Attendance</TabsTrigger>
+            <TabsTrigger value="event" className="text-xs sm:text-sm">Event Attendance</TabsTrigger>
+          </TabsList>
+      </div>
+      <TabsContent value={attendanceTarget} className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-sm text-muted-foreground" aria-live="polite">
+          {isLoading ? 'Loading attendance records…' : historyError ? 'Attendance records could not be loaded.' : `${totalRecords} ${activityLabel.toLowerCase()} attendance ${totalRecords === 1 ? 'record' : 'records'}`}
+        </p>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
           <ExportImportButtons
             data={records.map(r => ({
               date: new Date(r.date).toLocaleDateString(),
               church: (r as any).church?.name || '',
-              serviceType: r.service?.title || r.serviceType,
+              activity: r.event?.title || r.service?.title || r.serviceType,
               totalAttendees: r.totalAttendees,
               male: (r as any).maleCount ?? 0,
               female: (r as any).femaleCount ?? 0,
@@ -311,11 +414,11 @@ export default function AttendancePage() {
               newConverts: (r as any).newConverts ?? 0,
               notes: r.notes || '',
             }))}
-            filename="attendance"
+            filename={`${activityLabel.toLowerCase()}-attendance`}
             headers={[
               { label: 'Date', key: 'date' },
               { label: 'Church', key: 'church' },
-              { label: 'Service', key: 'serviceType' },
+              { label: activityLabel, key: 'activity' },
               { label: 'Total Attendees', key: 'totalAttendees' },
               { label: 'Male', key: 'male' },
               { label: 'Female', key: 'female' },
@@ -330,28 +433,21 @@ export default function AttendancePage() {
               { label: 'New Converts', key: 'newConverts' },
               { label: 'Notes', key: 'notes' },
             ]}
-            pdfTitle="Attendance Report"
+            pdfTitle={`${activityLabel} Attendance Report`}
           />
-          {canCreate && (
+          {canStartAttendance && (
             <Button
               variant="outline"
               className="min-w-[calc(50%-0.25rem)] flex-1 gap-1.5 text-xs sm:min-w-0 sm:flex-none sm:gap-2 sm:text-sm"
-              onClick={() => {
-                setSelectedServiceId('');
-                setStartQrServiceType('Sunday Service');
-                setStartQrOpen(true);
-              }}
+              onClick={() => openAttendanceStart('qr')}
             >
               <QrCode className="h-4 w-4" /> <span className="hidden sm:inline">Start QR Attendance</span><span className="sm:hidden">Start QR</span>
             </Button>
-          )}          {canCreate && (
+          )}
+          {canStartAttendance && (
             <Button
               className="min-w-[calc(50%-0.25rem)] flex-1 gap-1.5 bg-accent text-xs text-accent-foreground hover:bg-accent/90 sm:min-w-0 sm:flex-none sm:gap-2 sm:text-sm"
-              onClick={() => {
-                setSelectedServiceId('');
-                setStartQrServiceType('Sunday Service');
-                setDialogOpen(true);
-              }}
+              onClick={() => openAttendanceStart('manual')}
             >
               <Plus className="h-4 w-4" /> <span className="hidden sm:inline">Start Manual Attendance</span><span className="sm:hidden">Start Manual</span>
             </Button>
@@ -365,7 +461,7 @@ export default function AttendancePage() {
             <CardTitle className="text-xs font-medium text-muted-foreground sm:text-sm">Attendance Records</CardTitle>
             <ClipboardList className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
-          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{totalServices}</div></CardContent>
+          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{totalRecords}</div></CardContent>
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -557,7 +653,19 @@ export default function AttendancePage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="min-w-0">
+              {isEventAttendance ? (
+                <div className="min-w-0">
+                  <Label htmlFor="attendance-event-filter" className="text-sm">Filter by Event</Label>
+                  <Select value={linkedEventId || 'all'} onValueChange={value => selectEventFilter(value === 'all' ? '' : value)}>
+                    <SelectTrigger id="attendance-event-filter"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Events</SelectItem>
+                      {linkedEventId && !eventOptions.has(linkedEventId) && <SelectItem value={linkedEventId}>Selected event</SelectItem>}
+                      {[...eventOptions.values()].map(event => <SelectItem key={event.id} value={event.id}>{event.title}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : <div className="min-w-0">
                 <Label className="text-sm">Filter by Service Type</Label>
                 <Select value={serviceTypeFilter} onValueChange={setServiceTypeFilter}>
                   <SelectTrigger><SelectValue placeholder="All Service Types" /></SelectTrigger>
@@ -566,7 +674,7 @@ export default function AttendancePage() {
                     {serviceTypes.map(type => <SelectItem key={type} value={type}>{type}</SelectItem>)}
                   </SelectContent>
                 </Select>
-              </div>
+              </div>}
               <div className="min-w-0">
                 <Label className="text-sm">Start Date</Label>
                 <Input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} />
@@ -591,10 +699,14 @@ export default function AttendancePage() {
                   setStartDate('');
                   setEndDate('');
                   setAppliedFilters({ church: 'all', serviceType: 'all', startDate: '', endDate: '' });
+                  if (linkedEventId) selectEventFilter('');
                 }}
               >
                 Clear Filters
               </Button>
+              {visibleEvent?.requiresTicket && canViewRoster && (
+                <Button variant="outline" onClick={() => setRosterEvent(visibleEvent)}>Ticket Roster</Button>
+              )}
             </div>
           </div>
         </CardContent>
@@ -606,14 +718,20 @@ export default function AttendancePage() {
             <div className="flex items-center justify-center py-12">
               <div className="h-6 w-6 animate-spin rounded-full border-4 border-accent border-t-transparent" />
             </div>
+          ) : historyError ? (
+            <div className="space-y-2 p-6 text-center">
+              <p className="text-sm text-muted-foreground">Could not load the {activityLabel.toLowerCase()} attendance history.</p>
+              <Button variant="outline" onClick={() => void refetchHistory()}>Retry</Button>
+            </div>
           ) : (
+            <>
             <div className="w-full overflow-x-auto">
             <Table className="min-w-[1360px]">
               <TableHeader>
                 <TableRow>
                   <TableHead className="whitespace-nowrap">Date</TableHead>
                   <TableHead className="min-w-[170px] whitespace-nowrap">Church</TableHead>
-                  <TableHead className="min-w-[150px] whitespace-nowrap">Service</TableHead>
+                  <TableHead className="min-w-[150px] whitespace-nowrap">{activityLabel}</TableHead>
                   <TableHead className="text-right">Total</TableHead>
                   <TableHead className="text-right">Male</TableHead>
                   <TableHead className="text-right">Female</TableHead>
@@ -630,13 +748,13 @@ export default function AttendancePage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {records.map(r => {
+                {pageRecords.map(r => {
                   const isQrAttendance = !!(r as any).qrToken || !!(r as any).digitalCheckInEnabled || ((r as any).qrStatus && (r as any).qrStatus !== 'draft');
                   return (
                   <TableRow key={r.id}>
                     <TableCell className="whitespace-nowrap font-medium">{new Date(r.date).toLocaleDateString()}</TableCell>
                     <TableCell className="text-sm">{(r as any).church?.name || '—'}</TableCell>
-                    <TableCell className="whitespace-nowrap">{r.service?.title || r.serviceType}</TableCell>
+                    <TableCell className="whitespace-nowrap">{r.event?.title || r.service?.title || r.serviceType}</TableCell>
                     <TableCell className="text-right font-semibold">{r.totalAttendees}</TableCell>
                     <TableCell className="text-right text-muted-foreground">{(r as any).maleCount ?? 0}</TableCell>
                     <TableCell className="text-right text-muted-foreground">{(r as any).femaleCount ?? 0}</TableCell>
@@ -659,6 +777,11 @@ export default function AttendancePage() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="w-44">
+                            {r.event?.requiresTicket && canViewRoster && (
+                              <DropdownMenuItem onClick={() => setRosterEvent({ id: r.event!.id, title: r.event!.title, date: r.date, churchId: r.churchId })}>
+                                <ClipboardList className="mr-2 h-4 w-4" /> Ticket Roster
+                              </DropdownMenuItem>
+                            )}
                             {isQrAttendance ? (
                               <>
                                 <DropdownMenuItem onClick={() => navigate(`/dashboard/attendance/${r.id}`)}>
@@ -707,6 +830,11 @@ export default function AttendancePage() {
                                   <Eye className="mr-2 h-4 w-4" />
                                   View
                                 </DropdownMenuItem>
+                                {r.eventId && canUpdate && (
+                                  <DropdownMenuItem onClick={() => setAddAttendeesRecord(r)}>
+                                    <UserPlus className="mr-2 h-4 w-4" /> Add Attendees
+                                  </DropdownMenuItem>
+                                )}
                                 {canUpdate && (
                                   <DropdownMenuItem
                                     onClick={() => {
@@ -749,18 +877,35 @@ export default function AttendancePage() {
                 );})}
                 {records.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={15} className="text-center py-10 text-muted-foreground">
+                    <TableCell colSpan={16} className="text-center py-10 text-muted-foreground">
                       <ClipboardList className="h-8 w-8 mx-auto mb-2 opacity-50" />
-                      {canCreate ? 'No records yet. Start manual attendance or QR attendance.' : 'No attendance records.'}
+                      No {activityLabel.toLowerCase()} attendance records match this view.
                     </TableCell>
                   </TableRow>
                 )}
               </TableBody>
             </Table>
             </div>
+            {totalPages > 1 && (
+              <nav aria-label={`${activityLabel} attendance pages`} className="flex flex-wrap items-center justify-between gap-2 border-t p-3 text-sm">
+                <span className="text-muted-foreground">Page {currentPage} of {totalPages}</span>
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" disabled={currentPage === 1} onClick={() => setHistoryPage(currentPage - 1)}>Previous</Button>
+                  <Button variant="outline" size="sm" disabled={currentPage === totalPages} onClick={() => setHistoryPage(currentPage + 1)}>Next</Button>
+                </div>
+              </nav>
+            )}
+            </>
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={Boolean(rosterEvent)} onOpenChange={open => { if (!open) setRosterEvent(null); }}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
+          <DialogHeader><DialogTitle>{rosterEvent?.title} Ticket Roster</DialogTitle></DialogHeader>
+          {rosterEvent && <EventTicketAttendance key={rosterEvent.id} event={rosterEvent} />}
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={dialogOpen}
@@ -771,54 +916,29 @@ export default function AttendancePage() {
       >
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle className="font-heading">Start Manual Attendance</DialogTitle>
+            <DialogTitle className="font-heading">Start Manual {activityLabel} Attendance</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
               Create an empty attendance record. You can add attendees or generate the attendance link from the row actions.
             </p>
-            {startQrServiceType === 'Event' ? (
-              <div className="space-y-1.5">
-                <Label>Event</Label>
-                <Select value={startQrEventId} onValueChange={setStartQrEventId} disabled={createAttendanceMutation.isPending}>
-                  <SelectTrigger><SelectValue placeholder="Select event" /></SelectTrigger>
-                  <SelectContent>
-                    {events.map((event: any) => (
-                      <SelectItem key={event.id} value={event.id}>{event.title}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                <Label>Service</Label>
-                <Select value={selectedServiceId} onValueChange={setSelectedServiceId} disabled={createAttendanceMutation.isPending}>
-                  <SelectTrigger><SelectValue placeholder="Select a scheduled service" /></SelectTrigger>
-                  <SelectContent>
-                    {availableServices.map(service => (
-                      <SelectItem key={service.id} value={service.id}>{service.title} · {serviceChurchNames(service) || service.church?.name} · {new Date(service.startsAt).toLocaleString()}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {servicePickerStatus}
-              </div>
-            )}
-            {startQrServiceType === 'Event' && <div className="space-y-1.5">
+            {renderAttendanceTarget('manual', createAttendanceMutation.isPending)}
+            {isEventAttendance && <div className="space-y-1.5">
               <Label>Date / Time</Label>
               <DateTimePicker value={startQrDate} onChange={setStartQrDate} disabled={createAttendanceMutation.isPending} placeholder="Pick attendance date and time" />
             </div>}
-            {selectedService && startQrServiceType !== 'Event' && <p className="text-sm text-muted-foreground">{selectedService.church?.name} · {new Date(selectedService.startsAt).toLocaleString()}</p>}
+            {selectedService && !isEventAttendance && <p className="text-sm text-muted-foreground">{selectedService.church?.name} · {new Date(selectedService.startsAt).toLocaleString()}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="outline" onClick={() => setDialogOpen(false)} disabled={createAttendanceMutation.isPending}>Cancel</Button>
               <Button
-                disabled={createAttendanceMutation.isPending || !(startQrServiceType === 'Event' ? startQrEventId : selectedServiceId)}
+                disabled={createAttendanceMutation.isPending || !targetReady}
                 onClick={() => {
-                  const date = startQrServiceType === 'Event' ? dateTimeLocalToIso(startQrDate) : selectedService?.startsAt;
+                  const date = isEventAttendance ? dateTimeLocalToIso(startQrDate) : selectedService?.startsAt;
                   if (!date) { toast.error('Please enter a valid attendance date and time'); return; }
                   createAttendanceMutation.mutate({
-                    ...(startQrServiceType === 'Event' ? { eventId: startQrEventId } : { serviceId: selectedServiceId, churchId: selectedService?.churchId }),
+                    ...(isEventAttendance ? { eventId: startQrEventId, startOnly: true } : { serviceId: selectedServiceId, churchId: selectedService?.churchId }),
                     date,
-                    serviceType: startQrServiceType === 'Event' ? 'Event' : selectedService?.type || selectedService?.title || 'Service',
+                    serviceType: isEventAttendance ? 'Event' : selectedService?.type || selectedService?.title || 'Service',
                     totalAttendees: 0,
                     newVisitors: 0,
                   });
@@ -839,40 +959,15 @@ export default function AttendancePage() {
       >
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle className="font-heading">Start QR Attendance</DialogTitle>
+            <DialogTitle className="font-heading">Start QR {activityLabel} Attendance</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
               Create an attendance record starting at 0 and activate QR check-in immediately.
             </p>
-            {startQrServiceType === 'Event' ? (
-              <div className="space-y-1.5">
-                <Label>Event</Label>
-                <Select value={startQrEventId} onValueChange={setStartQrEventId} disabled={startQrMutation.isPending}>
-                  <SelectTrigger><SelectValue placeholder="Select event" /></SelectTrigger>
-                  <SelectContent>
-                    {events.map((event: any) => (
-                      <SelectItem key={event.id} value={event.id}>{event.title}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                <Label>Service</Label>
-                <Select value={selectedServiceId} onValueChange={setSelectedServiceId} disabled={startQrMutation.isPending}>
-                  <SelectTrigger><SelectValue placeholder="Select a scheduled service" /></SelectTrigger>
-                  <SelectContent>
-                    {availableServices.map(service => (
-                      <SelectItem key={service.id} value={service.id}>{service.title} · {serviceChurchNames(service) || service.church?.name} · {new Date(service.startsAt).toLocaleString()}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {servicePickerStatus}
-              </div>
-            )}
+            {renderAttendanceTarget('qr', startQrMutation.isPending)}
             <div className="grid gap-4 sm:grid-cols-2">
-              {startQrServiceType === 'Event' ? <div className="space-y-1.5">
+              {isEventAttendance ? <div className="space-y-1.5">
                 <Label>Date / Time</Label>
                 <DateTimePicker value={startQrDate} onChange={setStartQrDate} disabled={startQrMutation.isPending} placeholder="Pick attendance date and time" />
               </div> : <p className="self-end text-sm text-muted-foreground">{selectedService ? `${serviceChurchNames(selectedService) || selectedService.church?.name} · ${new Date(selectedService.startsAt).toLocaleString()}` : 'Select a service'}</p>}
@@ -884,9 +979,9 @@ export default function AttendancePage() {
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="outline" onClick={() => setStartQrOpen(false)} disabled={startQrMutation.isPending}>Cancel</Button>
               <Button
-                disabled={startQrMutation.isPending || !(startQrServiceType === 'Event' ? startQrEventId : selectedServiceId)}
+                disabled={startQrMutation.isPending || !targetReady}
                 onClick={() => {
-                  const date = startQrServiceType === 'Event' ? dateTimeLocalToIso(startQrDate) : selectedService?.startsAt;
+                  const date = isEventAttendance ? dateTimeLocalToIso(startQrDate) : selectedService?.startsAt;
                   const qrActiveUntil = dateTimeLocalToIso(startQrUntil);
                   if (!date) { toast.error('Please enter a valid attendance date and time'); return; }
                   if (startQrUntil && !qrActiveUntil) { toast.error('Please enter a valid active until time'); return; }
@@ -895,9 +990,9 @@ export default function AttendancePage() {
                     return;
                   }
                   startQrMutation.mutate({
-                    ...(startQrServiceType === 'Event' ? { eventId: startQrEventId } : { serviceId: selectedServiceId, churchId: selectedService?.churchId }),
+                    ...(isEventAttendance ? { eventId: startQrEventId } : { serviceId: selectedServiceId, churchId: selectedService?.churchId }),
                     date,
-                    serviceType: startQrServiceType === 'Event' ? 'Event' : selectedService?.type || selectedService?.title || 'Service',
+                    serviceType: isEventAttendance ? 'Event' : selectedService?.type || selectedService?.title || 'Service',
                     qrActiveFrom: date,
                     qrActiveUntil,
                   });
@@ -1090,6 +1185,7 @@ export default function AttendancePage() {
         </AlertDialogContent>
       </AlertDialog>
 
-    </div>
+      </TabsContent>
+    </Tabs>
   );
 }

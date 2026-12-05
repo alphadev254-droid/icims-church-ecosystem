@@ -19,6 +19,7 @@ export interface GenerateScannerLinkDto {
 }
 
 export interface SharedAccessLink {
+  attendance?: Array<{ eventId: string | null }>;
   id: string;
   token: string;
   type: string;

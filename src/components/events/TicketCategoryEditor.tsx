@@ -10,7 +10,7 @@ export function TicketCategoryEditor({ categories, onChange, allowPaid, currency
   categories: TicketCategoryInput[];
   onChange: (categories: TicketCategoryInput[]) => void;
   allowPaid: boolean;
-  currency: string;
+  currency?: string;
 }) {
   const id = useId();
   const update = (index: number, patch: Partial<TicketCategoryInput>) =>
@@ -37,8 +37,8 @@ export function TicketCategoryEditor({ categories, onChange, allowPaid, currency
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <Label htmlFor={`${fieldId}-price`}>Price ({currency})</Label>
-                <Input id={`${fieldId}-price`} type="number" min={0} max={20_000_000} step="0.01" value={category.priceMinor / 100} disabled={!allowPaid} onChange={e => update(index, { priceMinor: Math.round(Number(e.target.value) * 100) })} />
+                <Label htmlFor={`${fieldId}-price`}>{currency ? `Price (${currency})` : 'Price'}</Label>
+                <Input id={`${fieldId}-price`} type="number" min={0} max={20_000_000} step="0.01" value={category.priceMinor / 100} disabled={!allowPaid || !currency} onChange={e => update(index, { priceMinor: Math.round(Number(e.target.value) * 100) })} />
               </div>
               <div className="space-y-1">
                 <Label htmlFor={`${fieldId}-capacity`}>Capacity</Label>

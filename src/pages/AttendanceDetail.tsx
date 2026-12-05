@@ -255,11 +255,11 @@ export default function AttendanceDetailPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
-          <Button variant="ghost" size="icon" onClick={() => navigate('/dashboard/attendance')}>
+          <Button variant="ghost" size="icon" onClick={() => navigate(record.eventId ? `/dashboard/attendance?tab=events&eventId=${encodeURIComponent(record.eventId)}` : '/dashboard/attendance')}>
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div>
-            <h1 className="font-heading text-2xl font-bold">{record.serviceType}</h1>
+            <h1 className="font-heading text-2xl font-bold">{record.event?.title || record.service?.title || record.serviceType}</h1>
             <p className="text-sm text-muted-foreground">
               {record.church?.name || 'Church'} · {new Date(record.date).toLocaleDateString()}
             </p>

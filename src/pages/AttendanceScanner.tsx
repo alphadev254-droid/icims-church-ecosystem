@@ -3,6 +3,9 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { attendanceService, type AttendanceParticipant } from '@/services/attendance';
 import { useRole } from '@/hooks/useRole';
+import { useHasFeature } from '@/hooks/usePackageFeatures';
+import { PACKAGE_FEATURES } from '@/lib/package-features';
+import { formatTicketAffiliation } from '@/lib/ticket-affiliation';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -45,6 +48,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
   const [scanMode, setScanMode] = useState<'member' | 'ticket'>(ticketEventId ? 'ticket' : 'member');
 
   const canUpdate = hasPermission('attendance:update');
+  const hasTicketScanning = useHasFeature(PACKAGE_FEATURES.EVENT_TICKET_SCANNING);
 
   const { data: record, isLoading } = useQuery({
     queryKey: ['attendance-detail', id],
@@ -52,9 +56,10 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
     enabled: !!id,
   });
 
+  const canScanTickets = hasTicketScanning && Boolean(ticketEventId || record?.event?.requiresTicket);
   useEffect(() => {
-    if (record?.eventId) setScanMode('ticket');
-  }, [record?.eventId]);
+    setScanMode(canScanTickets ? 'ticket' : 'member');
+  }, [canScanTickets]);
 
   const scannerSessionActive = record
     ? Boolean(
@@ -252,7 +257,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
         </div>
       </div>
 
-      {record?.eventId && (
+      {canScanTickets && (
         <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted p-1">
           <Button type="button" variant={scanMode === 'ticket' ? 'default' : 'ghost'} onClick={() => { if (scanMode !== 'ticket') { stopCamera(); setScanMode('ticket'); } }}>
             Ticket QR
@@ -300,6 +305,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
                   <div className="min-w-0">
                     <p className="font-semibold">{recentName}</p>
                     {recent.eventTicket && <p className="text-sm font-semibold">{recent.eventTicket.categoryName || 'Standard'} ticket</p>}
+                    {recent.eventTicket?.attendeeAffiliation && <p className="text-sm">{formatTicketAffiliation(recent.eventTicket)}</p>}
                     {recentContact && <p className="truncate text-sm text-emerald-800">{recentContact}</p>}
                     {recentUser?.email && recentUser.phone && <p className="truncate text-xs text-emerald-700">{recentUser.email}</p>}
                   </div>

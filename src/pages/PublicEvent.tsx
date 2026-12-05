@@ -5,13 +5,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Calendar, MapPin, Clock, Users, Share2, Copy, Check, Loader2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import { eventsService } from '@/services/events';
 import { TicketCategoryPicker } from '@/components/events/TicketCategoryPicker';
 import { useGuestTicketSelection } from '@/hooks/useGuestTicketSelection';
+import { TicketAffiliationFields, useTicketAffiliation } from '@/components/events/TicketAffiliation';
 import { guestTicketContact } from '@/lib/ticket-categories';
 
 export default function PublicEventPage() {
@@ -20,7 +20,6 @@ export default function PublicEventPage() {
   const [copied, setCopied] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [selectedChurchId, setSelectedChurchId] = useState('');
   const [form, setForm] = useState({ guestName: '', guestEmail: '', guestPhone: '' });
   const [freeSuccess, setFreeSuccess] = useState<{ ticketNumbers: string[]; guestEmail: string } | null>(null);
   const { data: event, isLoading } = useQuery({
@@ -28,7 +27,8 @@ export default function PublicEventPage() {
     queryFn: () => eventsService.getPublicEvent(id!),
     enabled: !!id,
   });
-  const selection = useGuestTicketSelection(event, selectedChurchId, dialogOpen);
+  const selection = useGuestTicketSelection(event, '', dialogOpen);
+  const affiliation = useTicketAffiliation(event?.id, dialogOpen);
   const { fees, feesLoading } = selection;
 
   const linkedChurchIds = (searchParams.get('churchIds') || '')
@@ -48,21 +48,7 @@ export default function PublicEventPage() {
     return churches.filter(church => linkChurchIds.includes(church.id));
   })();
 
-  useEffect(() => {
-    if (!event) return;
-    const preferred = linkChurchIds.find(id => availableChurches.some(church => church.id === id));
-    if (preferred) {
-      setSelectedChurchId(preferred);
-      return;
-    }
-    if (availableChurches.length === 1) setSelectedChurchId(availableChurches[0].id);
-  }, [event?.id, searchParams.toString()]);
-
   const openDialog = () => {
-    if (availableChurches.length > 1 && !selectedChurchId) {
-      toast.error('Please select a church for this ticket');
-      return;
-    }
     setDialogOpen(true);
   };
 
@@ -87,7 +73,7 @@ export default function PublicEventPage() {
 
   const handlePurchase = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selection.valid || (!selection.isFree && !fees)) return;
+    if (!affiliation.value || !selection.valid || (!selection.isFree && !fees)) return;
     const contact = guestTicketContact.safeParse(form);
     if (!contact.success) {
       toast.error(contact.error.issues[0].message);
@@ -97,7 +83,7 @@ export default function PublicEventPage() {
     try {
       const result = await eventsService.purchaseGuestTicket({
         eventId: id!,
-        churchId: selectedChurchId || undefined,
+        affiliation: affiliation.value,
         guestName: contact.data.guestName!,
         guestEmail: contact.data.guestEmail!,
         guestPhone: contact.data.guestPhone || undefined,
@@ -302,23 +288,7 @@ export default function PublicEventPage() {
             </div>
           ) : (
           <form onSubmit={handlePurchase} className="space-y-4 pt-2">
-            {availableChurches.length > 1 && (
-              <div className="space-y-1">
-                <Label htmlFor="public-event-ticket-church">Church *</Label>
-                <Select value={selectedChurchId} onValueChange={value => {
-                  setSelectedChurchId(value);
-                }}>
-                  <SelectTrigger id="public-event-ticket-church">
-                    <SelectValue placeholder="Select church" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {availableChurches.map(church => (
-                      <SelectItem key={church.id} value={church.id}>{church.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
+            <TicketAffiliationFields selection={affiliation} disabled={loading} />
             <TicketCategoryPicker categories={selection.categories} value={selection.categoryId} onChange={selection.select} currency={event.currency} disabled={loading} />
             {selection.selected && <div className="space-y-1">
               <Label htmlFor="public-ticket-quantity">Quantity</Label>
@@ -388,11 +358,11 @@ export default function PublicEventPage() {
               ) : (
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Ticket price</span>
-                  <span>{selection.quoteFailed ? 'Could not verify the price. Check the selected category and church.' : 'Select your tickets to see the total.'}</span>
+                  <span>{selection.quoteFailed ? 'Could not verify the price for the selected ticket.' : 'Select your tickets to see the total.'}</span>
                 </div>
               )}
             </div>
-            <Button type="submit" className="w-full" disabled={loading || !selection.valid || (!selection.isFree && !fees)}>
+            <Button type="submit" className="w-full" disabled={loading || !affiliation.value || !selection.valid || (!selection.isFree && !fees)}>
               {loading ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />Processing...</> : selection.isFree ? 'Get Free Ticket' : 'Proceed to Payment'}
             </Button>
           </form>

@@ -40,6 +40,7 @@ export interface PublicEvent {
   ticketPrice?: number;
   currency?: string;
   requiresTicket: boolean;
+  allowPublicTicketing?: boolean;
   ticketCategories?: TicketCategory[];
   church: { id?: string; name: string };
   scopeType?: 'one_church' | 'selected_churches' | 'all_churches';
