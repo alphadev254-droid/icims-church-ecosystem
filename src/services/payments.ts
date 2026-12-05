@@ -15,8 +15,8 @@ export interface PaymentInitResponse {
 
 export interface EventPaymentPayload {
   eventId: string;
-  amount: number;
-  email: string;
+  categoryId?: string;
+  quantity?: number;
 }
 
 export const paymentService = {

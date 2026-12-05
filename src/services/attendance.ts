@@ -70,6 +70,7 @@ export interface AttendanceParticipant {
   eventTicket?: {
     id: string;
     ticketNumber: string;
+    categoryName?: string | null;
     status?: string;
     attended?: boolean;
     attendedAt?: string | null;

@@ -1,4 +1,5 @@
 import apiClient from '@/lib/api-client';
+import type { TicketCategory, TicketCategoryInput } from '@/lib/ticket-categories';
 
 export interface RecurrenceRulePayload {
   frequency?: 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
@@ -26,7 +27,8 @@ export interface ChurchEvent {
   requiresTicket: boolean;
   isFree: boolean;
   ticketPrice?: number;
-  currency?: 'MWK' | 'KSH';
+  ticketCategories?: TicketCategory[];
+  currency?: 'MWK' | 'KSH' | 'KES';
   totalTickets?: number;
   ticketsSold: number;
   ticketSalesCutoff?: string;
@@ -80,7 +82,8 @@ export interface CreateEventDto {
   requiresTicket?: boolean;
   isFree?: boolean;
   ticketPrice?: number;
-  currency?: 'MWK' | 'KSH';
+  ticketCategories?: TicketCategoryInput[];
+  currency?: 'MWK' | 'KSH' | 'KES';
   totalTickets?: number;
   imageUrl?: string;
   churchId: string;
@@ -126,7 +129,7 @@ export const eventsService = {
   delete: async (id: string): Promise<void> => {
     await apiClient.delete(`/events/${id}`);
   },
-  bookTicket: async (dto: { eventId: string; memberId?: string; paymentMethod?: string; reference?: string }) => {
+  bookTicket: async (dto: { eventId: string; categoryId?: string; memberId?: string; paymentMethod?: string; reference?: string }) => {
     const { data } = await apiClient.post('/events/book-ticket', dto);
     return data.data;
   },
@@ -143,6 +146,7 @@ export const eventsService = {
     return data.data;
   },
   createManualTicket: async (eventId: string, dto: {
+    categoryId?: string;
     attendeeType?: 'member' | 'guest';
     memberId?: string;
     churchId?: string;
@@ -198,6 +202,7 @@ export const eventsService = {
   },
   purchaseGuestTicket: async (dto: {
     eventId: string;
+    categoryId?: string;
     churchId?: string;
     guestName: string;
     guestEmail: string;
@@ -218,7 +223,7 @@ export const eventsService = {
     const { data } = await apiClient.post('/payments/guest-ticket', dto);
     return data.data;
   },
-  calculateGuestTicketFees: async (eventId: string, churchId?: string): Promise<{
+  calculateGuestTicketFees: async (eventId: string, churchId?: string, categoryId?: string, quantity = 1): Promise<{
     currency: string;
     baseAmount: number;
     convenienceFee: number;
@@ -226,7 +231,7 @@ export const eventsService = {
     transactionCost: number;
     totalAmount: number;
   }> => {
-    const { data } = await apiClient.get('/payments/guest-ticket/fees', { params: { eventId, churchId } });
+    const { data } = await apiClient.get('/payments/guest-ticket/fees', { params: { eventId, churchId, categoryId, quantity } });
     return data.data;
   },
   getTransactionByReference: async (reference: string): Promise<{

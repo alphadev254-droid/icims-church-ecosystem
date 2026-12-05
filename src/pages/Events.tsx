@@ -7,6 +7,9 @@ import { useNavigate } from 'react-router-dom';
 import { jsPDF } from 'jspdf';
 import imageCompression from 'browser-image-compression';
 import { eventsService, type ChurchEvent } from '@/services/events';
+import { TicketCategoryEditor } from '@/components/events/TicketCategoryEditor';
+import { TicketCategoryPicker } from '@/components/events/TicketCategoryPicker';
+import { ticketCategoriesInput } from '@/lib/ticket-categories';
 import { ResourceBookingDialog, type BookingActivity } from '@/components/resource-booking/ResourceBookingDialog';
 import { ProgramDialog } from '@/components/programs/ProgramDialog';
 import { paymentService } from '@/services/payments';
@@ -68,28 +71,29 @@ function recurrenceSupportsDuration(frequency: 'daily' | 'weekly' | 'monthly' | 
 }
 
 const schema = z.object({
-  title: z.string().min(1, 'Title required'),
-  description: z.string().optional().default(''),
+  title: z.string().trim().min(1, 'Title required').max(191),
+  description: z.string().trim().max(20_000).optional().default(''),
   date: z.string().min(1, 'Date required'),
   endDate: z.string().min(1, 'End date required'),
   time: z.string().min(1, 'Time required'),
   endTime: z.string().min(1, 'End time required'),
-  location: z.string().min(1, 'Location required'),
+  location: z.string().trim().min(1, 'Location required').max(191),
   type: z.enum(['service', 'meeting', 'conference', 'outreach', 'fellowship']),
   status: z.enum(['upcoming', 'ongoing', 'completed', 'cancelled']).default('upcoming'),
   churchId: z.string().min(1, 'Church selection required'),
-  contactEmail: z.string().email('Valid email required').optional().or(z.literal('')),
+  contactEmail: z.string().trim().max(191).email('Valid email required').optional().or(z.literal('')),
   contactPhone: z.string().optional(),
   requiresTicket: z.boolean().default(false),
   isFree: z.boolean().default(true),
   ticketPrice: z.number().nullable().optional(),
+  ticketCategories: ticketCategoriesInput.optional(),
   currency: z.enum(['MWK', 'KES']).optional(),
   totalTickets: z.preprocess(
     (val) =>
       val === '' || val === null || val === undefined || (typeof val === 'number' && isNaN(val as number))
         ? undefined
         : val,
-    z.number().positive().optional(),
+    z.number().int().min(1).max(1_000_000).optional(),
   ),
   ticketSalesCutoff: z.string().optional(),
   allowPublicTicketing: z.boolean().default(false),
@@ -360,6 +364,13 @@ function EventForm({
   };
 
   const handleFormSubmit = async (values: FormValues) => {
+    if (values.ticketCategories?.length) {
+      const active = values.ticketCategories.filter(category => !category.archived);
+      if (active.length) {
+        values.isFree = active.every(category => category.priceMinor === 0);
+        values.ticketPrice = Math.min(...active.map(category => category.priceMinor)) / 100;
+      }
+    }
     if (values.deliveryMode === 'scheduled'
       && values.schedulePattern === 'custom_dates'
       && values.occurrenceRanges.length === 0
@@ -367,7 +378,6 @@ function EventForm({
       toast.error('Add at least one event occurrence');
       return;
     }
-    console.log('[EventForm] Submit data:', values);
     // Upload new image if one was selected
     if (imageFileRef.current) {
       setIsUploading(true);
@@ -478,17 +488,17 @@ function EventForm({
 
       {/* Title */}
       <div>
-        <Label className="text-xs sm:text-sm">Name of the Event</Label>
-        <Input {...register('title')} className="h-8 text-xs sm:h-10 sm:text-sm" />
+        <Label htmlFor="event-title" className="text-xs sm:text-sm">Name of the Event</Label>
+        <Input id="event-title" maxLength={191} {...register('title')} className="h-8 text-xs sm:h-10 sm:text-sm" />
         {errors.title && <p className="text-xs text-destructive mt-1">{errors.title.message}</p>}
       </div>
 
       {/* Description */}
       <div>
-        <Label className="text-xs sm:text-sm">
+        <Label htmlFor="event-description" className="text-xs sm:text-sm">
           Description <span className="text-muted-foreground text-xs">(optional)</span>
         </Label>
-        <Textarea {...register('description')} rows={2} className="text-xs sm:text-sm" />
+        <Textarea id="event-description" maxLength={20_000} {...register('description')} rows={2} className="text-xs sm:text-sm" />
       </div>
 
       {deliveryMode === 'scheduled' && schedulePattern === 'custom_dates' && (
@@ -505,8 +515,9 @@ function EventForm({
       {/* Continuous event range */}
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
-          <Label className="text-xs sm:text-sm">Start Date</Label>
+          <Label htmlFor="event-start-date" className="text-xs sm:text-sm">Start Date</Label>
           <Input
+            id="event-start-date"
             type="date"
             min={deliveryMode === 'scheduled' ? todayInput : undefined}
             {...register('date', {
@@ -525,8 +536,8 @@ function EventForm({
           {errors.date && <p className="text-xs text-destructive mt-1">{errors.date.message}</p>}
         </div>
         <div>
-          <Label className="text-xs sm:text-sm">End Date</Label>
-          <Input type="date" min={eventStartDate || undefined} {...register('endDate')} className="h-8 text-xs sm:h-10 sm:text-sm" />
+          <Label htmlFor="event-end-date" className="text-xs sm:text-sm">End Date</Label>
+          <Input id="event-end-date" type="date" min={eventStartDate || undefined} {...register('endDate')} className="h-8 text-xs sm:h-10 sm:text-sm" />
           {errors.endDate && <p className="text-xs text-destructive mt-1">{errors.endDate.message}</p>}
         </div>
       </div>
@@ -534,13 +545,13 @@ function EventForm({
       {/* Times */}
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
-          <Label className="text-xs sm:text-sm">Start Time</Label>
-          <Input type="time" {...register('time')} className="h-8 text-xs sm:h-10 sm:text-sm" />
+          <Label htmlFor="event-start-time" className="text-xs sm:text-sm">Start Time</Label>
+          <Input id="event-start-time" type="time" {...register('time')} className="h-8 text-xs sm:h-10 sm:text-sm" />
           {errors.time && <p className="text-xs text-destructive mt-1">{errors.time.message}</p>}
         </div>
         <div>
-          <Label className="text-xs sm:text-sm">End Time</Label>
-          <Input type="time" {...register('endTime')} className="h-8 text-xs sm:h-10 sm:text-sm" />
+          <Label htmlFor="event-end-time" className="text-xs sm:text-sm">End Time</Label>
+          <Input id="event-end-time" type="time" {...register('endTime')} className="h-8 text-xs sm:h-10 sm:text-sm" />
           {errors.endTime && <p className="text-xs text-destructive mt-1">{errors.endTime.message}</p>}
         </div>
       </div>
@@ -795,21 +806,21 @@ function EventForm({
 
       {/* Location */}
       <div>
-        <Label className="text-xs sm:text-sm">Location</Label>
-        <Input {...register('location')} className="h-8 text-xs sm:h-10 sm:text-sm" />
+        <Label htmlFor="event-location" className="text-xs sm:text-sm">Location</Label>
+        <Input id="event-location" maxLength={191} {...register('location')} className="h-8 text-xs sm:h-10 sm:text-sm" />
         {errors.location && <p className="text-xs text-destructive mt-1">{errors.location.message}</p>}
       </div>
 
       {/* Contact Information */}
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
-          <Label className="text-xs sm:text-sm">Enquiries Email <span className="text-muted-foreground text-xs">(optional)</span></Label>
-          <Input type="email" {...register('contactEmail')} placeholder="info@church.com" className="h-8 text-xs sm:h-10 sm:text-sm" />
+          <Label htmlFor="event-contact-email" className="text-xs sm:text-sm">Enquiries Email <span className="text-muted-foreground text-xs">(optional)</span></Label>
+          <Input id="event-contact-email" type="email" maxLength={191} {...register('contactEmail')} placeholder="info@church.com" className="h-8 text-xs sm:h-10 sm:text-sm" />
           {errors.contactEmail && <p className="text-xs text-destructive mt-1">{errors.contactEmail.message}</p>}
         </div>
         <div>
-          <Label className="text-xs sm:text-sm">Enquiries Phone <span className="text-muted-foreground text-xs">(optional)</span></Label>
-          <Input {...register('contactPhone')} placeholder="+265..." className="h-8 text-xs sm:h-10 sm:text-sm" />
+          <Label htmlFor="event-contact-phone" className="text-xs sm:text-sm">Enquiries Phone <span className="text-muted-foreground text-xs">(optional)</span></Label>
+          <Input id="event-contact-phone" type="tel" {...register('contactPhone')} placeholder="+265..." className="h-8 text-xs sm:h-10 sm:text-sm" />
         </div>
       </div>
 
@@ -892,7 +903,7 @@ function EventForm({
 
       {requiresTicket && (
         <>
-          <div className="flex items-center gap-2">
+          {!watch('ticketCategories')?.length && <div className="flex items-center gap-2">
             <input
               type="checkbox"
               id="isFree"
@@ -904,13 +915,14 @@ function EventForm({
               Free Event
               {!canUseOnlinePayments && <span className="ml-2 text-xs font-normal text-muted-foreground">Online paid tickets disabled</span>}
             </Label>
-          </div>
+          </div>}
 
-          {!isFree && canUseOnlinePayments && (
+          {!isFree && canUseOnlinePayments && !watch('ticketCategories')?.length && (
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <Label className="text-xs sm:text-sm">Ticket Price</Label>
+                <Label htmlFor="event-ticket-price" className="text-xs sm:text-sm">Ticket Price</Label>
                 <Input
+                  id="event-ticket-price"
                   {...decimalInputProps}
                   step="0.01"
                   {...register('ticketPrice', { valueAsNumber: true })}
@@ -919,12 +931,12 @@ function EventForm({
                 />
               </div>
               <div>
-                <Label className="text-xs sm:text-sm">Currency</Label>
+                <Label htmlFor="event-legacy-ticket-currency" className="text-xs sm:text-sm">Currency</Label>
                 <Select
                   value={watch('currency') ?? 'MWK'}
                   onValueChange={(v) => setValue('currency', v as FormValues['currency'], { shouldValidate: true })}
                 >
-                  <SelectTrigger className="h-8 text-xs sm:h-10 sm:text-sm"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="event-legacy-ticket-currency" className="h-8 text-xs sm:h-10 sm:text-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="MWK">MWK</SelectItem>
                     <SelectItem value="KES">KES</SelectItem>
@@ -934,11 +946,28 @@ function EventForm({
             </div>
           )}
 
+          <TicketCategoryEditor
+            categories={watch('ticketCategories') ?? []}
+            onChange={categories => setValue('ticketCategories', categories, { shouldDirty: true })}
+            allowPaid={canUseOnlinePayments}
+            currency={watch('currency') ?? 'MWK'}
+          />
+          {!!watch('ticketCategories')?.length && canUseOnlinePayments && (
+            <div className="space-y-1">
+              <Label htmlFor="ticket-category-currency">Ticket currency</Label>
+              <Select value={watch('currency') ?? 'MWK'} onValueChange={value => setValue('currency', value as 'MWK' | 'KES')}>
+                <SelectTrigger id="ticket-category-currency"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="MWK">MWK</SelectItem><SelectItem value="KES">KES</SelectItem></SelectContent>
+              </Select>
+            </div>
+          )}
+
           <div>
-            <Label className="text-xs sm:text-sm">
+            <Label htmlFor="event-total-tickets" className="text-xs sm:text-sm">
               Total Tickets <span className="text-muted-foreground text-xs">(optional)</span>
             </Label>
             <Input
+              id="event-total-tickets"
               {...digitsInputProps}
               placeholder="Leave empty for unlimited"
               {...register('totalTickets', { valueAsNumber: true })}
@@ -948,10 +977,10 @@ function EventForm({
           </div>
 
           <div>
-            <Label className="text-xs sm:text-sm">
+            <Label htmlFor="event-ticket-cutoff" className="text-xs sm:text-sm">
               Ticket Sales Cutoff <span className="text-muted-foreground text-xs">(optional)</span>
             </Label>
-            <Input type="datetime-local" {...register('ticketSalesCutoff')} className="h-8 text-xs sm:h-10 sm:text-sm" />
+            <Input id="event-ticket-cutoff" type="datetime-local" {...register('ticketSalesCutoff')} className="h-8 text-xs sm:h-10 sm:text-sm" />
             <p className="text-xs text-muted-foreground mt-1">Stop ticket sales at this date/time</p>
           </div>
 
@@ -989,6 +1018,13 @@ function EventForm({
 export default function EventsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editEvent, setEditEvent] = useState<ChurchEvent | null>(null);
+  const openEventEditor = async (event: ChurchEvent) => {
+    try {
+      setEditEvent({ ...event, ...await eventsService.getOne(event.id) });
+    } catch {
+      toast.error('Could not load the event for editing.');
+    }
+  };
   const [pendingScheduleUpdate, setPendingScheduleUpdate] = useState<(FormValues & { removeScheduleSource?: boolean }) | null>(null);
   const [deleteEvent, setDeleteEvent] = useState<ChurchEvent | null>(null);
   const [expandImage, setExpandImage] = useState<string | null>(null);
@@ -998,6 +1034,8 @@ export default function EventsPage() {
   const [shareEvent, setShareEvent] = useState<ChurchEvent | null>(null);
   const [selectedShareChurchIds, setSelectedShareChurchIds] = useState<string[]>([]);
   const [paymentConfirm, setPaymentConfirm] = useState<{ event: ChurchEvent; details: any } | null>(null);
+  const [categoryBooking, setCategoryBooking] = useState<{ event: ChurchEvent; categoryId: string; quantity: number } | null>(null);
+  const [categoryBookingPending, setCategoryBookingPending] = useState(false);
   const [copiedEventId, setCopiedEventId] = useState<string | null>(null);
   const [churchFilter, setChurchFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -1184,10 +1222,10 @@ export default function EventsPage() {
   };
 
   // Ticket actions
-  const handleFreeTicket = async (event: ChurchEvent) => {
+  const handleFreeTicket = async (event: ChurchEvent, categoryId?: string) => {
     const id = toast.loading('Generating ticket…');
     try {
-      const ticket = await eventsService.bookTicket({ eventId: event.id });
+      const ticket = await eventsService.bookTicket({ eventId: event.id, categoryId });
       toast.success('Ticket generated. Downloading PDF...', { id });
       qc.invalidateQueries({ queryKey: ['events'] });
       eventsService.downloadTicket(ticket.id, ticket.ticketNumber).catch((err: any) => {
@@ -1209,13 +1247,12 @@ export default function EventsPage() {
     }
   };
 
-  const handlePayment = async (event: ChurchEvent) => {
-    if (!user?.email) return toast.error('User email not found');
+  const handlePayment = async (event: ChurchEvent, categoryId?: string, quantity = 1) => {
     try {
       const response = await paymentService.initializePayment({
         eventId: event.id,
-        amount: event.ticketPrice || 0,
-        email: user.email,
+        categoryId,
+        quantity,
       });
       setPaymentConfirm({ event, details: response });
     } catch (err: any) {
@@ -1352,7 +1389,9 @@ export default function EventsPage() {
     isFree: e.isFree,
     allowPublicTicketing: (e as any).allowPublicTicketing ?? false,
     ticketPrice: e.ticketPrice,
-    currency: e.currency,
+    ticketCategories: e.ticketCategories?.map(({ id, name, description, priceMinor, capacity, archivedAt }) =>
+      ({ id, name, description, priceMinor, capacity, archived: Boolean(archivedAt) })),
+    currency: e.currency === 'KSH' ? 'KES' : e.currency,
     totalTickets: e.totalTickets,
     ticketSalesCutoff: e.ticketSalesCutoff
       ? new Date(e.ticketSalesCutoff).toISOString().slice(0, 16)
@@ -1496,7 +1535,7 @@ export default function EventsPage() {
                 {editableEventSchedules.length === 0 ? (
                   <DropdownMenuItem disabled>No schedules with draft events</DropdownMenuItem>
                 ) : editableEventSchedules.map(schedule => (
-                  <DropdownMenuItem key={schedule.id} onClick={() => setEditEvent(schedule)} className="items-start">
+                  <DropdownMenuItem key={schedule.id} onClick={() => void openEventEditor(schedule)} className="items-start">
                     <Calendar className="mr-2 mt-0.5 h-4 w-4 shrink-0" />
                     <span className="min-w-0">
                       <span className="block truncate font-medium">{schedule.title}</span>
@@ -1623,7 +1662,7 @@ export default function EventsPage() {
                       )}
                       {(canUpdate || canDelete) && <DropdownMenuSeparator />}
                       {canUpdate && (
-                        <DropdownMenuItem className="gap-2" onClick={() => setEditEvent(event)}>
+                        <DropdownMenuItem className="gap-2" onClick={() => void openEventEditor(event)}>
                           <Pencil className="h-4 w-4" />
                           {event.publicationStatus === 'draft' ? 'Edit draft' : 'Edit Event'}
                         </DropdownMenuItem>
@@ -1653,7 +1692,7 @@ export default function EventsPage() {
                   {event.requiresTicket && (
                     <div className="flex items-center gap-1.5">
                       <Ticket className="h-3 w-3" />
-                      {event.isFree ? 'Free' : `${event.currency} ${event.ticketPrice}`}
+                      {event.ticketCategories?.length ? 'Ticket categories available' : event.isFree ? 'Free' : `${event.currency} ${event.ticketPrice}`}
                     </div>
                   )}
                 </div>
@@ -1670,7 +1709,12 @@ export default function EventsPage() {
                 )}
 
                 {/* Member: get free ticket */}
-                {event.requiresTicket && event.isFree && isMember && hasEventMemberBookingFeature && !event.userHasTicket && canBookTicket(event) && (
+                {event.requiresTicket && !!event.ticketCategories?.length && isMember && hasEventMemberBookingFeature && canBookTicket(event) && (
+                  <Button size="sm" className="mt-2 w-full" onClick={() => setCategoryBooking({ event, categoryId: '', quantity: 1 })}>
+                    <Ticket className="mr-1 h-4 w-4" /> Choose ticket category
+                  </Button>
+                )}
+                {event.requiresTicket && !event.ticketCategories?.length && event.isFree && isMember && hasEventMemberBookingFeature && !event.userHasTicket && canBookTicket(event) && (
                   <Button
                     size="sm"
                     className="w-full mt-2 h-7 text-xs bg-accent text-accent-foreground hover:bg-accent/90"
@@ -1692,7 +1736,7 @@ export default function EventsPage() {
                 )}
 
                 {/* Member: pay for ticket */}
-                {event.requiresTicket && !event.isFree && isMember && hasEventMemberBookingFeature && hasEventOnlinePaymentsFeature && !event.userHasTicket && canBookTicket(event) && (
+                {event.requiresTicket && !event.ticketCategories?.length && !event.isFree && isMember && hasEventMemberBookingFeature && hasEventOnlinePaymentsFeature && !event.userHasTicket && canBookTicket(event) && (
                   <Button
                     size="sm"
                     className="w-full mt-2 h-7 text-xs bg-accent text-accent-foreground hover:bg-accent/90"
@@ -1965,6 +2009,36 @@ export default function EventsPage() {
       </Dialog>
 
       {/* Payment Confirmation Dialog */}
+      <Dialog open={!!categoryBooking} onOpenChange={open => { if (!open && !categoryBookingPending) setCategoryBooking(null); }}>
+        {categoryBooking && (() => {
+          const { event, categoryId, quantity } = categoryBooking;
+          const categories = (event.ticketCategories ?? []).filter(category => hasEventOnlinePaymentsFeature || category.priceMinor === 0);
+          const selected = categories.find(category => category.id === categoryId && !category.archivedAt);
+          return (
+            <DialogContent>
+              <DialogHeader><DialogTitle>Tickets for {event.title}</DialogTitle></DialogHeader>
+              <form className="space-y-4" onSubmit={async submit => {
+                submit.preventDefault();
+                if (!selected || categoryBookingPending) return;
+                setCategoryBookingPending(true);
+                try {
+                  if (selected.priceMinor === 0) await handleFreeTicket(event, selected.id);
+                  else await handlePayment(event, selected.id, quantity);
+                  setCategoryBooking(null);
+                } finally { setCategoryBookingPending(false); }
+              }}>
+                <TicketCategoryPicker categories={categories} value={categoryId} currency={event.currency} disabled={categoryBookingPending} onChange={id => setCategoryBooking({ ...categoryBooking, categoryId: id, quantity: 1 })} />
+                {!categories.length && <p className="text-sm text-muted-foreground">Ticket purchasing is unavailable for your account.</p>}
+                {!!selected?.priceMinor && <div className="space-y-1">
+                  <Label htmlFor="member-ticket-quantity">Quantity</Label>
+                  <Input id="member-ticket-quantity" type="number" min={1} max={Math.min(50, selected.remaining ?? 50)} required value={quantity || ''} onChange={change => setCategoryBooking({ ...categoryBooking, quantity: Number(change.target.value) })} />
+                </div>}
+                <Button type="submit" disabled={!selected || selected.remaining === 0 || categoryBookingPending}> {categoryBookingPending ? 'Please wait…' : selected?.priceMinor ? 'Review payment' : 'Get ticket'}</Button>
+              </form>
+            </DialogContent>
+          );
+        })()}
+      </Dialog>
       <AlertDialog open={!!paymentConfirm} onOpenChange={() => setPaymentConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

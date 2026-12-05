@@ -86,7 +86,10 @@ export default function MyTicketsPage() {
                         expandedTicket === ticket.id ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />
                       )}
                     </TableCell>
-                    <TableCell className="font-mono text-xs whitespace-nowrap">{ticket.ticketNumber}</TableCell>
+                    <TableCell className="text-xs whitespace-nowrap">
+                      <span className="font-mono">{ticket.ticketNumber}</span>
+                      <span className="block text-muted-foreground">{ticket.categoryName || 'Standard'}</span>
+                    </TableCell>
                     <TableCell className="text-xs sm:text-sm font-medium whitespace-nowrap">{ticket.event.title}</TableCell>
                     <TableCell className="text-xs sm:text-sm whitespace-nowrap">
                       {new Date(ticket.event.date).toLocaleDateString()} • {ticket.event.time}

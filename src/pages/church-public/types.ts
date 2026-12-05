@@ -1,3 +1,5 @@
+import type { TicketCategory } from '@/lib/ticket-categories';
+
 export interface ServiceTime {
   name: string;
   day: string;
@@ -38,6 +40,7 @@ export interface PublicEvent {
   ticketPrice?: number;
   currency?: string;
   requiresTicket: boolean;
+  ticketCategories?: TicketCategory[];
   church: { id?: string; name: string };
   scopeType?: 'one_church' | 'selected_churches' | 'all_churches';
   availableChurches?: Array<{ id: string; name: string }>;

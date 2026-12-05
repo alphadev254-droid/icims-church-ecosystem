@@ -32,7 +32,8 @@ export function ExportImportButtons({
   };
 
   const escapeCsvCell = (value: string | number) => {
-    const text = String(value ?? '');
+    const raw = String(value ?? '');
+    const text = /^[\t\r\n]|^\s*[=+@-](?!\d+(?:\.\d+)?$)/.test(raw) ? `'${raw}` : raw;
     return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   };
 

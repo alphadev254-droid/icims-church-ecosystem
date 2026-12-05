@@ -19,7 +19,7 @@ export default function PaymentCallbackPage() {
   const urlAmount = searchParams.get('amount');
   const urlCurrency = searchParams.get('currency');
 
-  const [status, setStatus] = useState<'loading' | 'success' | 'failed' | 'timeout'>('loading');
+  const [status, setStatus] = useState<'loading' | 'success' | 'failed' | 'timeout' | 'review'>('loading');
   const [txData, setTxData] = useState<any>(null);
   const [attempts, setAttempts] = useState(0);
 
@@ -33,6 +33,10 @@ export default function PaymentCallbackPage() {
       // Use new polling endpoint
       const res = await apiClient.get(`/payment-status/${reference}`);
       const result = res.data;
+      if (result.found && result.status === 'pending_review') {
+        setStatus('review');
+        return;
+      }
       
       if (result.found && result.status === 'completed') {
         // Payment found and completed
@@ -76,6 +80,10 @@ export default function PaymentCallbackPage() {
       return; 
     }
 
+    if (urlStatus === 'review') {
+      setStatus('review');
+      return;
+    }
     // Immediate failure from URL
     if (urlStatus === 'failed' || urlStatus === 'error') {
       setStatus('failed');
@@ -126,6 +134,18 @@ export default function PaymentCallbackPage() {
             <Button onClick={() => navigate('/dashboard')}>Go to Dashboard</Button>
           </div>
           <p className="text-xs text-muted-foreground">You will receive an email confirmation once complete.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (status === 'review') {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center p-4">
+        <div className="max-w-md space-y-3 text-center">
+          <h1 className="text-2xl font-bold">Ticket booking under review</h1>
+          <p className="text-muted-foreground">Your payment was received. Contact the event organizer with this reference so they can confirm availability or arrange a refund. Avoid making another payment for this order.</p>
+          <p className="break-all font-mono text-sm">Reference: {reference}</p>
         </div>
       </div>
     );

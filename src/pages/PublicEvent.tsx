@@ -10,6 +10,9 @@ import { Calendar, MapPin, Clock, Users, Share2, Copy, Check, Loader2 } from 'lu
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { eventsService } from '@/services/events';
+import { TicketCategoryPicker } from '@/components/events/TicketCategoryPicker';
+import { useGuestTicketSelection } from '@/hooks/useGuestTicketSelection';
+import { guestTicketContact } from '@/lib/ticket-categories';
 
 export default function PublicEventPage() {
   const { id } = useParams<{ id: string }>();
@@ -19,9 +22,14 @@ export default function PublicEventPage() {
   const [loading, setLoading] = useState(false);
   const [selectedChurchId, setSelectedChurchId] = useState('');
   const [form, setForm] = useState({ guestName: '', guestEmail: '', guestPhone: '' });
-  const [fees, setFees] = useState<{ currency: string; baseAmount: number; convenienceFee: number; transactionCost: number; totalAmount: number } | null>(null);
-  const [feesLoading, setFeesLoading] = useState(false);
   const [freeSuccess, setFreeSuccess] = useState<{ ticketNumbers: string[]; guestEmail: string } | null>(null);
+  const { data: event, isLoading } = useQuery({
+    queryKey: ['public-event', id],
+    queryFn: () => eventsService.getPublicEvent(id!),
+    enabled: !!id,
+  });
+  const selection = useGuestTicketSelection(event, selectedChurchId, dialogOpen);
+  const { fees, feesLoading } = selection;
 
   const linkedChurchIds = (searchParams.get('churchIds') || '')
     .split(',')
@@ -50,29 +58,13 @@ export default function PublicEventPage() {
     if (availableChurches.length === 1) setSelectedChurchId(availableChurches[0].id);
   }, [event?.id, searchParams.toString()]);
 
-  const openDialog = async () => {
+  const openDialog = () => {
     if (availableChurches.length > 1 && !selectedChurchId) {
       toast.error('Please select a church for this ticket');
       return;
     }
     setDialogOpen(true);
-    if (event?.isFree) return; // no fee fetch needed for free events
-    setFeesLoading(true);
-    try {
-      const result = await eventsService.calculateGuestTicketFees(id!, selectedChurchId || undefined);
-      setFees(result);
-    } catch {
-      // fallback — show base price only
-    } finally {
-      setFeesLoading(false);
-    }
   };
-
-  const { data: event, isLoading } = useQuery({
-    queryKey: ['public-event', id],
-    queryFn: () => eventsService.getPublicEvent(id!),
-    enabled: !!id,
-  });
 
   const eventUrl = window.location.href;
 
@@ -95,8 +87,10 @@ export default function PublicEventPage() {
 
   const handlePurchase = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.guestName.trim() || !form.guestEmail.trim()) {
-      toast.error('Full name and email are required');
+    if (!selection.valid || (!selection.isFree && !fees)) return;
+    const contact = guestTicketContact.safeParse(form);
+    if (!contact.success) {
+      toast.error(contact.error.issues[0].message);
       return;
     }
     setLoading(true);
@@ -104,10 +98,11 @@ export default function PublicEventPage() {
       const result = await eventsService.purchaseGuestTicket({
         eventId: id!,
         churchId: selectedChurchId || undefined,
-        guestName: form.guestName.trim(),
-        guestEmail: form.guestEmail.trim(),
-        guestPhone: form.guestPhone.trim() || undefined,
-        quantity: 1,
+        guestName: contact.data.guestName!,
+        guestEmail: contact.data.guestEmail!,
+        guestPhone: contact.data.guestPhone || undefined,
+        categoryId: selection.categoryId || undefined,
+        quantity: selection.quantity,
       });
       if (result.isFree) {
         setFreeSuccess({ ticketNumbers: result.ticketNumbers!, guestEmail: result.guestEmail! });
@@ -253,10 +248,10 @@ export default function PublicEventPage() {
         </Card>
 
         {/* Get Tickets */}
-        {event.requiresTicket && event.allowPublicTicketing && (event.isFree || (event.ticketPrice && event.ticketPrice > 0)) && (
+        {event.requiresTicket && event.allowPublicTicketing && (selection.categories.length > 0 || event.isFree || (event.ticketPrice && event.ticketPrice > 0)) && (
           <Card className="bg-accent/10 border-accent">
             <CardContent className="p-4 sm:p-6 text-center">
-              {event.isFree ? (
+              {selection.categories.length ? <p>Choose a ticket category when booking.</p> : event.isFree ? (
                 <p className="text-base sm:text-lg font-semibold mb-2 text-green-600">Free Event</p>
               ) : (
                 <p className="text-base sm:text-lg font-semibold mb-2">
@@ -309,12 +304,11 @@ export default function PublicEventPage() {
           <form onSubmit={handlePurchase} className="space-y-4 pt-2">
             {availableChurches.length > 1 && (
               <div className="space-y-1">
-                <Label>Church *</Label>
+                <Label htmlFor="public-event-ticket-church">Church *</Label>
                 <Select value={selectedChurchId} onValueChange={value => {
                   setSelectedChurchId(value);
-                  setFees(null);
                 }}>
-                  <SelectTrigger>
+                  <SelectTrigger id="public-event-ticket-church">
                     <SelectValue placeholder="Select church" />
                   </SelectTrigger>
                   <SelectContent>
@@ -325,12 +319,18 @@ export default function PublicEventPage() {
                 </Select>
               </div>
             )}
+            <TicketCategoryPicker categories={selection.categories} value={selection.categoryId} onChange={selection.select} currency={event.currency} disabled={loading} />
+            {selection.selected && <div className="space-y-1">
+              <Label htmlFor="public-ticket-quantity">Quantity</Label>
+              <Input id="public-ticket-quantity" type="number" value={selection.quantity || ''} min={1} max={selection.maxQuantity} required disabled={loading} onChange={change => selection.setQuantity(Number(change.target.value))} />
+            </div>}
             <div className="space-y-1">
               <Label htmlFor="guestName">Full Name *</Label>
               <Input
                 id="guestName"
                 placeholder="John Doe"
                 value={form.guestName}
+                maxLength={120}
                 onChange={e => setForm(f => ({ ...f, guestName: e.target.value }))}
                 required
               />
@@ -342,6 +342,7 @@ export default function PublicEventPage() {
                 type="email"
                 placeholder="john@example.com"
                 value={form.guestEmail}
+                maxLength={191}
                 onChange={e => setForm(f => ({ ...f, guestEmail: e.target.value }))}
                 required
               />
@@ -354,11 +355,12 @@ export default function PublicEventPage() {
                 type="tel"
                 placeholder="+265 999 000 000"
                 value={form.guestPhone}
+                maxLength={40}
                 onChange={e => setForm(f => ({ ...f, guestPhone: e.target.value }))}
               />
             </div>
             <div className="rounded-md bg-muted p-3 text-sm space-y-1">
-              {event?.isFree ? (
+              {selection.isFree ? (
                 <div className="flex justify-between font-semibold">
                   <span>Ticket price</span>
                   <span className="text-green-600">Free</span>
@@ -386,12 +388,12 @@ export default function PublicEventPage() {
               ) : (
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Ticket price</span>
-                  <span>{event.currency} {event.ticketPrice}</span>
+                  <span>{selection.quoteFailed ? 'Could not verify the price. Check the selected category and church.' : 'Select your tickets to see the total.'}</span>
                 </div>
               )}
             </div>
-            <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />Processing...</> : event?.isFree ? 'Get Free Ticket' : 'Proceed to Payment'}
+            <Button type="submit" className="w-full" disabled={loading || !selection.valid || (!selection.isFree && !fees)}>
+              {loading ? <><Loader2 className="h-4 w-4 animate-spin mr-2" />Processing...</> : selection.isFree ? 'Get Free Ticket' : 'Proceed to Payment'}
             </Button>
           </form>
           )}

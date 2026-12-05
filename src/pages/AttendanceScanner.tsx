@@ -299,6 +299,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
                   <CheckCircle2 className="mt-0.5 h-5 w-5 text-emerald-600" />
                   <div className="min-w-0">
                     <p className="font-semibold">{recentName}</p>
+                    {recent.eventTicket && <p className="text-sm font-semibold">{recent.eventTicket.categoryName || 'Standard'} ticket</p>}
                     {recentContact && <p className="truncate text-sm text-emerald-800">{recentContact}</p>}
                     {recentUser?.email && recentUser.phone && <p className="truncate text-xs text-emerald-700">{recentUser.email}</p>}
                   </div>

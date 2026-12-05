@@ -25,6 +25,7 @@ export default function EventAttendancePage() {
   const [selectedEventId, setSelectedEventId] = useState(searchParams.get('eventId') || '');
   const [scanner, setScanner] = useState<{ eventId: string; attendanceId: string } | null>(null);
   const [scannerVisible, setScannerVisible] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const qc = useQueryClient();
   const { hasPermission } = useRole();
   const hasTicketScanning = useHasFeature(PACKAGE_FEATURES.EVENT_TICKET_SCANNING);
@@ -96,6 +97,8 @@ export default function EventAttendancePage() {
 
   const selectedEvent = events.find((e: any) => e.id === selectedEventId);
   const attendedCount = eventTickets.filter((t: any) => t.attended).length;
+  const categories = new Map<string, string>(eventTickets.map((ticket: any) => [ticket.categoryId ?? 'legacy', ticket.categoryName || 'Standard']));
+  const roster = categoryFilter === 'all' ? eventTickets : eventTickets.filter((ticket: any) => (ticket.categoryId ?? 'legacy') === categoryFilter);
 
   return (
     <div className="space-y-6">
@@ -112,10 +115,11 @@ export default function EventAttendancePage() {
         {selectedEventId && eventTickets.length > 0 && (
           <div className="self-end sm:self-auto">
           <ExportImportButtons
-            data={eventTickets.map((t: any) => ({
+            data={roster.map((t: any) => ({
               name: t.user ? `${t.user.firstName} ${t.user.lastName}` : t.guestName || 'Guest',
               email: t.user?.email || t.guestEmail || '',
               ticketNumber: t.ticketNumber,
+              category: t.categoryName || 'Standard',
               status: t.status,
               attended: t.attended ? 'Yes' : 'No',
             }))}
@@ -124,6 +128,7 @@ export default function EventAttendancePage() {
               { label: 'Name', key: 'name' },
               { label: 'Email', key: 'email' },
               { label: 'Ticket Number', key: 'ticketNumber' },
+              { label: 'Category', key: 'category' },
               { label: 'Status', key: 'status' },
               { label: 'Attended', key: 'attended' },
             ]}
@@ -140,6 +145,7 @@ export default function EventAttendancePage() {
             <Select value={selectedEventId} disabled={openScanner.isPending} onValueChange={value => {
               setScanner(null);
               setScannerVisible(false);
+              setCategoryFilter('all');
               setSelectedEventId(value);
             }}>
               <SelectTrigger className="h-8 text-xs sm:h-10 sm:text-sm"><SelectValue placeholder="Choose an event" /></SelectTrigger>
@@ -193,6 +199,16 @@ export default function EventAttendancePage() {
       {selectedEventId && (
         <Card>
           <CardContent className="p-0">
+            {categories.size > 1 && <div className="max-w-xs space-y-1 p-4">
+              <Label htmlFor="attendance-category-filter">Ticket category</Label>
+              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                <SelectTrigger id="attendance-category-filter"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All categories</SelectItem>
+                  {[...categories].map(([id, name]) => <SelectItem key={id} value={id}>{name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>}
             {isLoadingTickets ? (
               <div className="flex justify-center py-12">
                 <div className="h-6 w-6 animate-spin rounded-full border-4 border-accent border-t-transparent" />
@@ -211,13 +227,13 @@ export default function EventAttendancePage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {eventTickets.map((ticket: any) => (
+                      {roster.map((ticket: any) => (
                         <TableRow key={ticket.id} className={ticket.attended ? 'bg-green-100 dark:bg-green-950' : ''}>
                           <TableCell>
                             <Checkbox
                               checked={ticket.attended}
                               aria-label={`Mark attendance for ticket ${ticket.ticketNumber}`}
-                              disabled={!canCreateAttendance || markAttendanceMutation.isPending || ticket.status === 'cancelled' || Boolean(ticket._count?.attendanceParticipants)}
+                              disabled={!canCreateAttendance || markAttendanceMutation.isPending || !['confirmed', 'used'].includes(ticket.status) || Boolean(ticket._count?.attendanceParticipants)}
                               onCheckedChange={(checked) =>
                                 markAttendanceMutation.mutate({
                                   ticketId: ticket.id,
@@ -230,7 +246,10 @@ export default function EventAttendancePage() {
                             {ticket.user ? `${ticket.user.firstName} ${ticket.user.lastName}` : ticket.guestName || 'Guest'}
                           </TableCell>
                           <TableCell className="text-xs sm:text-sm text-muted-foreground whitespace-nowrap">{ticket.user?.email || ticket.guestEmail || '—'}</TableCell>
-                          <TableCell className="text-xs font-mono whitespace-nowrap">{ticket.ticketNumber}</TableCell>
+                          <TableCell className="text-xs whitespace-nowrap">
+                            <span className="font-mono">{ticket.ticketNumber}</span>
+                            <span className="block text-muted-foreground">{ticket.categoryName || 'Standard'}</span>
+                          </TableCell>
                           <TableCell>
                             {ticket.attended && (
                               <div className="flex items-center gap-1 text-green-600">
@@ -241,7 +260,7 @@ export default function EventAttendancePage() {
                           </TableCell>
                         </TableRow>
                       ))}
-                      {eventTickets.length === 0 && (
+                      {roster.length === 0 && (
                         <TableRow>
                           <TableCell colSpan={5} className="text-center py-12 text-xs sm:text-sm text-muted-foreground">
                             No tickets found for this event
