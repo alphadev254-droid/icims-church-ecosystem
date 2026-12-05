@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Badge } from '@/components/ui/badge';
-import { ChevronDown, Copy, Download, FileText, ImageIcon, Loader2, Power, QrCode, RefreshCcw, Square } from 'lucide-react';
+import { Camera, ChevronDown, Copy, Download, FileText, ImageIcon, Loader2, Power, QrCode, RefreshCcw, Square } from 'lucide-react';
 import { toast } from 'sonner';
 
 function safeFileName(value: string) {
@@ -21,11 +21,13 @@ export function AttendanceQrDialog({
   record,
   subdomain,
   canUpdate,
+  onOpenScanner,
   onClose,
 }: {
   record: AttendanceRecord;
   subdomain?: string | null;
   canUpdate: boolean;
+  onOpenScanner?: () => void;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
@@ -215,7 +217,7 @@ export function AttendanceQrDialog({
             <div className="rounded-lg border p-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <p className="text-sm font-medium">{localRecord.serviceType}</p>
+                  <p className="text-sm font-medium">{localRecord.event?.title || localRecord.serviceType}</p>
                   <p className="text-xs text-muted-foreground">{new Date(localRecord.date).toLocaleDateString()}</p>
                 </div>
                 <Badge variant={status === 'active' ? 'default' : status === 'closed' ? 'secondary' : 'outline'}>
@@ -236,6 +238,7 @@ export function AttendanceQrDialog({
 
               {canUpdate && (
                 <div className="mt-4 flex flex-wrap gap-2">
+                  {onOpenScanner && <Button onClick={onOpenScanner}><Camera className="mr-2 h-4 w-4" /> Open Scanner</Button>}
                   <Button variant="outline" onClick={() => saveSettings.mutate()} disabled={saveSettings.isPending}>
                     {saveSettings.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     Save Window

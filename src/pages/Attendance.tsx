@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
-import { attendanceService } from '@/services/attendance';
+import { attendanceService, type AttendanceRecord } from '@/services/attendance';
 import { eventsService } from '@/services/events';
 import { servicesService } from '@/services/services';
 import { sharedAccessService } from '@/services/sharedAccess';
@@ -358,14 +358,18 @@ export default function AttendancePage() {
   const totalRecords = records.length;
   const activityLabel = isEventAttendance ? 'Event' : 'Service';
   const totalAttendees = records.reduce((s, r) => s + r.totalAttendees, 0);
-  const getVisitorCount = (record: any) => record.trueVisitors ?? record.newVisitors ?? 0;
-  const getMinistryMemberGuestCount = (record: any) => record.ministryMemberGuests ?? 0;
-  const getFirstTimeVisitorCount = (record: any) => record.firstTimeVisitors ?? 0;
-  const totalVisitors = records.reduce((s, r) => s + getVisitorCount(r), 0);
-  const totalMinistryMemberGuests = records.reduce((s, r) => s + getMinistryMemberGuestCount(r), 0);
-  const totalNewConverts = records.reduce((s, r) => s + ((r as any).newConverts ?? 0), 0);
-  const totalFirstTimeVisitors = records.reduce((s, r) => s + getFirstTimeVisitorCount(r), 0);
+  const savedRecords = records.filter(record => record.source !== 'ticket_roster');
+  const ticketOnlyRecords = totalRecords - savedRecords.length;
+  const getVisitorCount = (record: AttendanceRecord) => record.trueVisitors ?? record.newVisitors ?? 0;
+  const getMinistryMemberGuestCount = (record: AttendanceRecord) => record.ministryMemberGuests ?? 0;
+  const getFirstTimeVisitorCount = (record: AttendanceRecord) => record.firstTimeVisitors ?? 0;
+  const totalVisitors = savedRecords.reduce((s, r) => s + getVisitorCount(r), 0);
+  const totalMinistryMemberGuests = savedRecords.reduce((s, r) => s + getMinistryMemberGuestCount(r), 0);
+  const totalNewConverts = savedRecords.reduce((s, r) => s + (r.newConverts ?? 0), 0);
+  const totalFirstTimeVisitors = savedRecords.reduce((s, r) => s + getFirstTimeVisitorCount(r), 0);
   const avgAttendance = totalRecords ? Math.round(totalAttendees / totalRecords) : 0;
+  const summaryAvailable = !isLoading && !historyError;
+  const breakdownAvailable = summaryAvailable && (ticketOnlyRecords === 0 || savedRecords.length > 0);
   const attendanceLinks = myLinks.filter(link => {
     if (link.type !== 'attendance' && link.type !== 'attendance_scanner') return false;
     if (isEventAttendance) return link.attendance?.some(record => linkedEventId ? record.eventId === linkedEventId : Boolean(record.eventId));
@@ -401,17 +405,20 @@ export default function AttendancePage() {
               church: (r as any).church?.name || '',
               activity: r.event?.title || r.service?.title || r.serviceType,
               totalAttendees: r.totalAttendees,
-              male: (r as any).maleCount ?? 0,
-              female: (r as any).femaleCount ?? 0,
-              children: (r as any).children ?? 0,
-              youth: (r as any).youth ?? 0,
-              youngAdults: (r as any).youngAdults ?? 0,
-              adults: (r as any).adults ?? 0,
-              seniors: (r as any).seniors ?? 0,
-              visitors: (r as any).trueVisitors ?? r.newVisitors ?? 0,
-              firstTimeVisitors: (r as any).firstTimeVisitors ?? 0,
-              ministryMemberGuests: (r as any).ministryMemberGuests ?? 0,
-              newConverts: (r as any).newConverts ?? 0,
+              ...(isEventAttendance ? { source: r.source === 'ticket_roster' ? 'Ticket check-ins' : 'Attendance record' } : {}),
+              ...(r.source !== 'ticket_roster' ? {
+                male: r.maleCount ?? 0,
+                female: r.femaleCount ?? 0,
+                children: r.children ?? 0,
+                youth: r.youth ?? 0,
+                youngAdults: r.youngAdults ?? 0,
+                adults: r.adults ?? 0,
+                seniors: r.seniors ?? 0,
+                visitors: r.trueVisitors ?? r.newVisitors ?? 0,
+                firstTimeVisitors: r.firstTimeVisitors ?? 0,
+                ministryMemberGuests: r.ministryMemberGuests ?? 0,
+                newConverts: r.newConverts ?? 0,
+              } : {}),
               notes: r.notes || '',
             }))}
             filename={`${activityLabel.toLowerCase()}-attendance`}
@@ -420,6 +427,7 @@ export default function AttendancePage() {
               { label: 'Church', key: 'church' },
               { label: activityLabel, key: 'activity' },
               { label: 'Total Attendees', key: 'totalAttendees' },
+              ...(isEventAttendance ? [{ label: 'Source', key: 'source' }] : []),
               { label: 'Male', key: 'male' },
               { label: 'Female', key: 'female' },
               { label: 'Children (0-12)', key: 'children' },
@@ -427,7 +435,7 @@ export default function AttendancePage() {
               { label: 'Young Adults (18-35)', key: 'youngAdults' },
               { label: 'Adults (36-59)', key: 'adults' },
               { label: 'Seniors (60+)', key: 'seniors' },
-              { label: 'Visitors', key: 'visitors' },
+              { label: 'External Visitors', key: 'visitors' },
               { label: 'First Time Visitors', key: 'firstTimeVisitors' },
               { label: 'Ministry Member Guests', key: 'ministryMemberGuests' },
               { label: 'New Converts', key: 'newConverts' },
@@ -458,47 +466,53 @@ export default function AttendancePage() {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 sm:gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground sm:text-sm">Attendance Records</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground sm:text-sm">{isEventAttendance ? 'Total Attendance' : 'Attendance Records'}</CardTitle>
             <ClipboardList className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
-          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{totalRecords}</div></CardContent>
+          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{summaryAvailable ? (isEventAttendance ? totalAttendees : totalRecords) : '—'}</div></CardContent>
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground sm:text-sm">Avg. Attendance</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground sm:text-sm">{isEventAttendance ? 'Average per Record' : 'Avg. Attendance'}</CardTitle>
             <Users className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
-          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{avgAttendance}</div></CardContent>
+          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{summaryAvailable ? avgAttendance : '—'}</div></CardContent>
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium text-muted-foreground sm:text-sm">External Visitors</CardTitle>
             <TrendingUp className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
-          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{totalVisitors}</div></CardContent>
+          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{breakdownAvailable ? totalVisitors : '—'}</div></CardContent>
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium text-muted-foreground sm:text-sm">Ministry Member Guests</CardTitle>
             <Users className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
-          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{totalMinistryMemberGuests}</div></CardContent>
+          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{breakdownAvailable ? totalMinistryMemberGuests : '—'}</div></CardContent>
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium text-muted-foreground sm:text-sm">New Converts</CardTitle>
             <UserPlus className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
-          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{totalNewConverts}</div></CardContent>
+          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{breakdownAvailable ? totalNewConverts : '—'}</div></CardContent>
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium text-muted-foreground sm:text-sm">First Time Visitors</CardTitle>
             <UserPlus className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
-          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{totalFirstTimeVisitors}</div></CardContent>
+          <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{breakdownAvailable ? totalFirstTimeVisitors : '—'}</div></CardContent>
         </Card>
       </div>
+
+      {ticketOnlyRecords > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Total and average attendance include {ticketOnlyRecords} {ticketOnlyRecords === 1 ? 'event with' : 'events with'} ticket check-ins only. Visitor and convert totals come from saved attendance records.
+        </p>
+      )}
 
       {/* Links Management */}
       {canCreate && (
@@ -732,7 +746,8 @@ export default function AttendancePage() {
                   <TableHead className="whitespace-nowrap">Date</TableHead>
                   <TableHead className="min-w-[170px] whitespace-nowrap">Church</TableHead>
                   <TableHead className="min-w-[150px] whitespace-nowrap">{activityLabel}</TableHead>
-                  <TableHead className="text-right">Total</TableHead>
+                  <TableHead className="text-right whitespace-nowrap">Total Attendees</TableHead>
+                  {isEventAttendance && <TableHead>Source</TableHead>}
                   <TableHead className="text-right">Male</TableHead>
                   <TableHead className="text-right">Female</TableHead>
                   <TableHead className="text-right">Children</TableHead>
@@ -740,7 +755,7 @@ export default function AttendancePage() {
                   <TableHead className="text-right whitespace-nowrap">Young Adults</TableHead>
                   <TableHead className="text-right">Adults</TableHead>
                   <TableHead className="text-right">Seniors</TableHead>
-                  <TableHead className="text-right">Visitors</TableHead>
+                  <TableHead className="text-right whitespace-nowrap">External Visitors</TableHead>
                   <TableHead className="text-right whitespace-nowrap">First Time Visitors</TableHead>
                   <TableHead className="text-right whitespace-nowrap">Ministry Member Guests</TableHead>
                   <TableHead className="text-right whitespace-nowrap">New Converts</TableHead>
@@ -749,6 +764,24 @@ export default function AttendancePage() {
               </TableHeader>
               <TableBody>
                 {pageRecords.map(r => {
+                  if (r.source === 'ticket_roster') {
+                    const ticketEvent = r.event;
+                    return (
+                      <TableRow key={r.id}>
+                        <TableCell className="whitespace-nowrap font-medium">{new Date(r.date).toLocaleDateString()}</TableCell>
+                        <TableCell>{r.church?.name || '—'}</TableCell>
+                        <TableCell>{ticketEvent?.title || 'Event'}</TableCell>
+                        <TableCell className="text-right font-semibold">{r.totalAttendees}</TableCell>
+                        <TableCell className="whitespace-nowrap">Ticket check-ins</TableCell>
+                        <TableCell colSpan={11} className="text-sm text-muted-foreground">Detailed counts unavailable</TableCell>
+                        <TableCell>
+                          {ticketEvent && canViewRoster && (
+                            <Button size="sm" variant="outline" onClick={() => setRosterEvent({ id: ticketEvent.id, title: ticketEvent.title, date: r.date, churchId: r.churchId })}>Ticket Roster</Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  }
                   const isQrAttendance = !!(r as any).qrToken || !!(r as any).digitalCheckInEnabled || ((r as any).qrStatus && (r as any).qrStatus !== 'draft');
                   return (
                   <TableRow key={r.id}>
@@ -756,6 +789,7 @@ export default function AttendancePage() {
                     <TableCell className="text-sm">{(r as any).church?.name || '—'}</TableCell>
                     <TableCell className="whitespace-nowrap">{r.event?.title || r.service?.title || r.serviceType}</TableCell>
                     <TableCell className="text-right font-semibold">{r.totalAttendees}</TableCell>
+                    {isEventAttendance && <TableCell className="whitespace-nowrap">Attendance record</TableCell>}
                     <TableCell className="text-right text-muted-foreground">{(r as any).maleCount ?? 0}</TableCell>
                     <TableCell className="text-right text-muted-foreground">{(r as any).femaleCount ?? 0}</TableCell>
                     <TableCell className="text-right text-muted-foreground">{(r as any).children ?? 0}</TableCell>
@@ -877,7 +911,7 @@ export default function AttendancePage() {
                 );})}
                 {records.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={16} className="text-center py-10 text-muted-foreground">
+                    <TableCell colSpan={isEventAttendance ? 17 : 16} className="text-center py-10 text-muted-foreground">
                       <ClipboardList className="h-8 w-8 mx-auto mb-2 opacity-50" />
                       No {activityLabel.toLowerCase()} attendance records match this view.
                     </TableCell>
@@ -1026,6 +1060,10 @@ export default function AttendancePage() {
           record={qrRecord}
           subdomain={user?.subdomain}
           canUpdate={canUpdate}
+          onOpenScanner={qrRecord.eventId && canUpdate ? () => {
+            setQrRecord(null);
+            navigate(`/dashboard/attendance/${qrRecord.id}/scan`);
+          } : undefined}
           onClose={() => setQrRecord(null)}
         />
       )}

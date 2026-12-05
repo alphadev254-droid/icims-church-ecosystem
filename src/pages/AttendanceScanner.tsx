@@ -95,22 +95,22 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
     onMutate: () => {
       scanBusyRef.current = true;
     },
-    onSuccess: (participant: any) => {
+    onSuccess: (participant) => {
       if (participant?.attendanceId && participant.attendanceId !== id) {
         toast.error('Scanned successfully elsewhere, but not on this attendance record.');
         return;
       }
       setRecent(participant);
       const user = participant.user;
-      toast.success(user ? `${user.firstName} ${user.lastName} checked in` : `${participant.guestName || 'Attendee'} checked in`);
+      const name = user ? `${user.firstName} ${user.lastName}` : participant.guestName || 'Attendee';
+      toast.success(`${name} ${participant.alreadyCheckedIn ? 'was already checked in' : 'checked in'}`);
       qc.invalidateQueries({ queryKey: ['attendance'] });
       qc.invalidateQueries({ queryKey: ['attendance-detail', id] });
       qc.invalidateQueries({ queryKey: ['attendance-participants', id] });
       if (record?.eventId) qc.invalidateQueries({ queryKey: ['event-tickets', record.eventId] });
-      window.setTimeout(() => setRecent(null), 2000);
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Failed to check in member');
+      toast.error(err.response?.data?.message || 'Could not check in the attendee');
     },
     onSettled: () => {
       scanBusyRef.current = false;
@@ -136,7 +136,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
     onMutate: () => { scanBusyRef.current = true; },
     onSuccess: (response) => {
       const first = response.data?.[0];
-      if (first) setRecent(first as any);
+      if (first) setRecent(first);
       const user = first?.user;
       toast.success(
         response.created === 1 && user
@@ -148,7 +148,6 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
       qc.invalidateQueries({ queryKey: ['attendance'] });
       qc.invalidateQueries({ queryKey: ['attendance-detail', id] });
       qc.invalidateQueries({ queryKey: ['attendance-participants', id] });
-      window.setTimeout(() => setRecent(null), 2000);
     },
     onError: (err: any) => toast.error(err.response?.data?.message || 'Failed to check in selected members'),
     onSettled: () => { scanBusyRef.current = false; },
@@ -213,7 +212,10 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
 
   const recentUser = recent?.user;
   const recentName = recentUser ? `${recentUser.firstName} ${recentUser.lastName}` : recent?.guestName || 'Attendee';
-  const recentContact = recentUser?.phone || recentUser?.email || recent?.guestPhone || recent?.guestEmail || '';
+  const recentPhone = recentUser?.phone || recent?.guestPhone;
+  const recentEmail = recentUser?.email || recent?.guestEmail;
+  const recentTicket = recent?.eventTicket;
+  const recentChurch = recentTicket?.church?.name || recent?.sourceChurch?.name;
 
   if (!canUpdate) {
     return (
@@ -250,7 +252,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
             <XCircle className="mr-2 h-4 w-4" /> Cancel Scan
           </Button>
         ) : (
-          <Button onClick={startCamera} disabled={Boolean(ticketEventId && (!record || !scannerSessionActive))}>
+          <Button onClick={startCamera} disabled={scanMode === 'ticket' && (!record || !scannerSessionActive)}>
             <Camera className="mr-2 h-4 w-4" /> Open Camera
           </Button>
         )}
@@ -286,7 +288,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
                 {status === 'starting' ? <Loader2 className="h-10 w-10 animate-spin" /> : <QrCode className="h-12 w-12 opacity-80" />}
                 <p className="text-sm opacity-80">
                   {status === 'unsupported'
-                    ? 'Camera QR scanning is not supported in this browser. Use manual paste below.'
+                    ? scanMode === 'ticket' ? 'Camera QR scanning is unavailable. Enter the ticket number below.' : 'Camera QR scanning is unavailable. Search for the member below.'
                     : status === 'error'
                       ? cameraError
                       : `Open the camera and point it at a ${scanMode === 'ticket' ? 'ticket' : 'member attendance'} QR.`}
@@ -298,25 +300,11 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
                 <div className="h-56 w-56 rounded-2xl border-2 border-white/80 shadow-[0_0_0_999px_rgba(0,0,0,0.25)]" />
               </div>
             )}
-            {recent && (
-              <div className="absolute inset-x-3 top-3 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-emerald-950 shadow-lg">
-                <div className="flex items-start gap-3">
-                  <CheckCircle2 className="mt-0.5 h-5 w-5 text-emerald-600" />
-                  <div className="min-w-0">
-                    <p className="font-semibold">{recentName}</p>
-                    {recent.eventTicket && <p className="text-sm font-semibold">{recent.eventTicket.categoryName || 'Standard'} ticket</p>}
-                    {recent.eventTicket?.attendeeAffiliation && <p className="text-sm">{formatTicketAffiliation(recent.eventTicket)}</p>}
-                    {recentContact && <p className="truncate text-sm text-emerald-800">{recentContact}</p>}
-                    {recentUser?.email && recentUser.phone && <p className="truncate text-xs text-emerald-700">{recentUser.email}</p>}
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         </CardContent>
       </Card>
 
-      {ticketEventId && scanMode === 'ticket' && (
+      {canScanTickets && scanMode === 'ticket' && (
         <form className="flex flex-wrap gap-2" onSubmit={event => {
           event.preventDefault();
           const form = event.currentTarget;
@@ -328,6 +316,21 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
           <Input name="ticket" aria-label="Ticket number" placeholder="Enter ticket number" className="min-w-40 flex-1" required />
           <Button type="submit" disabled={!record || !scannerSessionActive || scanMemberQr.isPending}>Check in ticket</Button>
         </form>
+      )}
+      {recent && (
+        <Card aria-live="polite">
+          <CardContent className="flex items-start gap-3 p-4">
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+            <div className="min-w-0 space-y-1 text-sm">
+              <p className="font-semibold">{recentName} · {recent.alreadyCheckedIn ? 'Already checked in' : 'Checked in'}</p>
+              {recentTicket && <p>{recentTicket.categoryName || 'Standard'} · <span className="font-mono">{recentTicket.ticketNumber}</span></p>}
+              {recentTicket?.attendeeAffiliation && <p>{formatTicketAffiliation(recentTicket)}</p>}
+              {recentChurch && <p className="text-muted-foreground">{recentTicket ? 'Issuing church' : 'Church'} · {recentChurch}</p>}
+              {(recentEmail || recentPhone) && <p className="break-words text-muted-foreground">{[recentEmail, recentPhone].filter(Boolean).join(' · ')}</p>}
+              {recent.checkedInAt && <p className="text-xs text-muted-foreground">{new Date(recent.checkedInAt).toLocaleString()}</p>}
+            </div>
+          </CardContent>
+        </Card>
       )}
       <Card>
         <CardHeader className="pb-3">

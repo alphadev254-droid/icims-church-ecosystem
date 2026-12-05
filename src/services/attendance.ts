@@ -17,6 +17,7 @@ export interface AttendanceVisitor {
 
 export interface AttendanceRecord {
   id: string;
+  source?: 'ticket_roster';
   churchId: string;
   date: string;
   totalAttendees: number;
@@ -53,6 +54,7 @@ export interface AttendanceRecord {
 export interface AttendanceParticipant {
   id: string;
   attendanceId: string;
+  alreadyCheckedIn?: boolean;
   userId?: string | null;
   guestName?: string | null;
   guestEmail?: string | null;
@@ -149,19 +151,27 @@ export interface CreateAttendanceDto {
 }
 
 type AttendanceListFilters = { serviceType?: string; churchId?: string; startDate?: string; endDate?: string };
-type AttendanceListPage = { data: AttendanceRecord[]; pagination: { page: number; limit: number; total: number; totalPages: number } };
+type AttendanceListPage = { data: AttendanceRecord[]; ticketHistory?: AttendanceRecord[]; pagination: { page: number; limit: number; total: number; totalPages: number } };
 
 async function getAttendanceHistory(params: AttendanceListFilters & { kind: 'service' | 'event'; eventId?: string }, signal?: AbortSignal) {
   const records: AttendanceRecord[] = [];
+  let ticketHistory: AttendanceRecord[] = [];
   let page = 1;
   let totalPages = 1;
   do {
-    const { data } = await apiClient.get<AttendanceListPage>('/attendance', { params: { ...params, page, limit: 200 }, signal });
+    const { data } = await apiClient.get<AttendanceListPage>('/attendance', {
+      params: { ...params, page, limit: 200, includeTicketHistory: params.kind === 'event' && page === 1 ? true : undefined },
+      signal,
+    });
     records.push(...data.data);
+    if (page === 1) ticketHistory = data.ticketHistory ?? [];
     totalPages = data.pagination?.totalPages ?? 1;
     page += 1;
   } while (page <= totalPages);
-  return records;
+  if (!ticketHistory.length) return records;
+  const savedEventIds = new Set(records.map(record => record.eventId));
+  return [...records, ...ticketHistory.filter(record => !savedEventIds.has(record.eventId))]
+    .sort((left, right) => right.date.localeCompare(left.date) || right.id.localeCompare(left.id));
 }
 
 export const attendanceService = {
@@ -224,11 +234,11 @@ export const attendanceService = {
   },
   scanMemberQr: async (id: string, token: string): Promise<AttendanceParticipant> => {
     const { data } = await apiClient.post(`/attendance/${id}/scan-member`, { token });
-    return data.data;
+    return { ...data.data, alreadyCheckedIn: data.alreadyCheckedIn === true };
   },
   scanTicket: async (id: string, ticket: string): Promise<AttendanceParticipant> => {
     const { data } = await apiClient.post(`/attendance/${id}/scan-ticket`, { ticket });
-    return data.data;
+    return { ...data.data, alreadyCheckedIn: data.alreadyCheckedIn === true };
   },
   scanVisitor: async (id: string, dto: { guestName: string; guestEmail?: string; guestPhone?: string; guestGender?: string; guestAgeBracket?: string; guestResidentialArea?: string; guestHowHeard?: string; guestNotes?: string; guestFirstTime?: boolean; invitedBy?: string; invitedByUserId?: string; isNewConvert?: boolean }): Promise<AttendanceParticipant> => {
     const { data } = await apiClient.post(`/attendance/${id}/scan-visitor`, dto);

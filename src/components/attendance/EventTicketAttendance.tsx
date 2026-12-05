@@ -107,21 +107,25 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
             data={roster.map((t: any) => ({
               name: t.user ? `${t.user.firstName} ${t.user.lastName}` : t.guestName || 'Guest',
               email: t.user?.email || t.guestEmail || '',
+              phone: t.user?.phone || t.guestPhone || '',
               affiliation: formatTicketAffiliation(t),
               ticketNumber: t.ticketNumber,
               category: t.categoryName || 'Standard',
               status: t.status,
               attended: t.attended ? 'Yes' : 'No',
+              checkedInAt: t.attendedAt ? new Date(t.attendedAt).toLocaleString() : '',
             }))}
             filename={`event-attendance-${selectedEvent?.title || 'export'}`}
             headers={[
               { label: 'Name', key: 'name' },
               { label: 'Email', key: 'email' },
+              { label: 'Phone', key: 'phone' },
               { label: 'Attendee affiliation', key: 'affiliation' },
               { label: 'Ticket Number', key: 'ticketNumber' },
               { label: 'Category', key: 'category' },
               { label: 'Status', key: 'status' },
               { label: 'Attended', key: 'attended' },
+              { label: 'Checked In', key: 'checkedInAt' },
             ]}
             pdfTitle={`Event Attendance - ${selectedEvent?.title || 'Report'}`}
           />
@@ -180,7 +184,7 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
                       <TableRow>
                         <TableHead className="w-12 text-xs sm:text-sm">Attended</TableHead>
                         <TableHead className="text-xs sm:text-sm">Name</TableHead>
-                        <TableHead className="text-xs sm:text-sm">Email</TableHead>
+                        <TableHead className="text-xs sm:text-sm">Contact</TableHead>
                         <TableHead className="text-xs sm:text-sm">Ticket #</TableHead>
                         <TableHead className="text-xs sm:text-sm">Status</TableHead>
                       </TableRow>
@@ -205,7 +209,10 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
                             {ticket.user ? `${ticket.user.firstName} ${ticket.user.lastName}` : ticket.guestName || 'Guest'}
                             {ticket.attendeeAffiliation && <p className="max-w-56 whitespace-normal text-xs text-muted-foreground">{formatTicketAffiliation(ticket)}</p>}
                           </TableCell>
-                          <TableCell className="text-xs sm:text-sm text-muted-foreground whitespace-nowrap">{ticket.user?.email || ticket.guestEmail || '—'}</TableCell>
+                          <TableCell className="text-xs sm:text-sm text-muted-foreground whitespace-nowrap">
+                            <p>{ticket.user?.email || ticket.guestEmail || '—'}</p>
+                            {(ticket.user?.phone || ticket.guestPhone) && <p>{ticket.user?.phone || ticket.guestPhone}</p>}
+                          </TableCell>
                           <TableCell className="text-xs whitespace-nowrap">
                             <span className="font-mono">{ticket.ticketNumber}</span>
                             <span className="block text-muted-foreground">{ticket.categoryName || 'Standard'}</span>
@@ -217,6 +224,7 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
                                 <span className="text-xs">Present</span>
                               </div>
                             )}
+                            {ticket.attended && ticket.attendedAt && <p className="mt-1 text-xs text-muted-foreground">{new Date(ticket.attendedAt).toLocaleString()}</p>}
                           </TableCell>
                         </TableRow>
                       ))}

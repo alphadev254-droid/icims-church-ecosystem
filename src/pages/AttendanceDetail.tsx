@@ -14,6 +14,7 @@ import { ArrowLeft, Camera, Calendar, QrCode, UserCheck, UserPlus, Users } from 
 import { AttendanceQrDialog } from '@/components/attendance/AttendanceQrDialog';
 import { AddAttendeesDialog } from '@/components/attendance/AddAttendeesDialog';
 import { ExportImportButtons } from '@/components/ExportImportButtons';
+import { formatTicketAffiliation } from '@/lib/ticket-affiliation';
 
 export default function AttendanceDetailPage() {
   const { id = '' } = useParams();
@@ -150,6 +151,8 @@ export default function AttendanceDetailPage() {
       attendanceChurchId,
       attendanceChurch: attendanceChurchName,
       ticketNumber: participant.eventTicket?.ticketNumber || '',
+      ticketCategory: participant.eventTicket ? participant.eventTicket.categoryName || 'Standard' : '',
+      ticketAffiliation: participant.eventTicket ? formatTicketAffiliation(participant.eventTicket) : '',
     };
   };
   const churchOptions = Array.from(
@@ -202,6 +205,8 @@ export default function AttendanceDetailPage() {
       homeChurchId: meta.homeChurchId || '',
       ticketChurch: meta.attendanceChurch || '',
       ticketNumber: meta.ticketNumber || '',
+      ticketCategory: meta.ticketCategory,
+      ticketAffiliation: meta.ticketAffiliation,
       method: participant.checkInMethod.replace(/_/g, ' '),
       status: participant.status,
       checkedInAt: new Date(participant.checkedInAt).toLocaleString(),
@@ -234,6 +239,8 @@ export default function AttendanceDetailPage() {
     { label: 'Home Church ID', key: 'homeChurchId' },
     { label: 'Ticket / Attendance Church', key: 'ticketChurch' },
     { label: 'Ticket Number', key: 'ticketNumber' },
+    { label: 'Ticket Category', key: 'ticketCategory' },
+    { label: 'Ticket Affiliation', key: 'ticketAffiliation' },
     { label: 'Method', key: 'method' },
     { label: 'Status', key: 'status' },
     { label: 'Checked In', key: 'checkedInAt' },
@@ -415,7 +422,8 @@ export default function AttendanceDetailPage() {
                     <span>Member type: <strong className="text-foreground capitalize">{meta.memberTypeLabel || '-'}</strong></span>
                     <span className="col-span-2">Home church: <strong className="text-foreground">{meta.homeChurch || '-'}</strong></span>
                     <span className="col-span-2">Ticket church: <strong className="text-foreground">{meta.attendanceChurch || '-'}</strong></span>
-                    {meta.ticketNumber && <span className="col-span-2">Ticket: <strong className="text-foreground">{meta.ticketNumber}</strong></span>}
+                    {meta.ticketNumber && <span className="col-span-2">Ticket: <strong className="text-foreground">{meta.ticketNumber} · {meta.ticketCategory}</strong></span>}
+                    {meta.ticketAffiliation && <span className="col-span-2">Affiliation: <strong className="text-foreground">{meta.ticketAffiliation}</strong></span>}
                     <span className="col-span-2">Checked in: {new Date(participant.checkedInAt).toLocaleString()}</span>
                   </div>
                 </div>
@@ -462,7 +470,11 @@ export default function AttendanceDetailPage() {
                       <TableCell className="text-sm capitalize text-muted-foreground">{meta.memberTypeLabel || '-'}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">{meta.homeChurch || '-'}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">{meta.attendanceChurch || '-'}</TableCell>
-                      <TableCell className="text-sm text-muted-foreground">{meta.ticketNumber || '-'}</TableCell>
+                      <TableCell className="text-sm text-muted-foreground">
+                        <p>{meta.ticketNumber || '-'}</p>
+                        {meta.ticketCategory && <p className="text-xs">{meta.ticketCategory}</p>}
+                        {meta.ticketAffiliation && <p className="max-w-56 text-xs">{meta.ticketAffiliation}</p>}
+                      </TableCell>
                       <TableCell className="text-sm text-muted-foreground">{participant.checkInMethod.replace(/_/g, ' ')}</TableCell>
                       <TableCell className="text-right text-sm text-muted-foreground">{new Date(participant.checkedInAt).toLocaleString()}</TableCell>
                     </TableRow>
