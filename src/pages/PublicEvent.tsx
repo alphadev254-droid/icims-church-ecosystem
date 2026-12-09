@@ -13,6 +13,7 @@ import { TicketCategoryPicker } from '@/components/events/TicketCategoryPicker';
 import { useGuestTicketSelection } from '@/hooks/useGuestTicketSelection';
 import { TicketAffiliationFields, useTicketAffiliation } from '@/components/events/TicketAffiliation';
 import { guestTicketContact } from '@/lib/ticket-categories';
+import { formatEventDateRange } from '@/lib/date-time';
 
 export default function PublicEventPage() {
   const { id } = useParams<{ id: string }>();
@@ -153,12 +154,7 @@ export default function PublicEventPage() {
               <div>
                 <p className="text-sm sm:text-base font-medium">Date & Time</p>
                 <p className="text-xs sm:text-sm text-muted-foreground">
-                  {new Date(event.date).toLocaleDateString('en-GB', {
-                    weekday: 'long',
-                    year: 'numeric',
-                    month: 'long',
-                    day: 'numeric',
-                  })}
+                  {formatEventDateRange(event.date, event.endDate)}
                 </p>
                 {event.time && (
                   <p className="text-xs sm:text-sm text-muted-foreground flex items-center gap-1 mt-1">

@@ -26,6 +26,7 @@ import { TicketCategoryPicker } from '@/components/events/TicketCategoryPicker';
 import { useGuestTicketSelection } from '@/hooks/useGuestTicketSelection';
 import { TicketAffiliationFields, useTicketAffiliation } from '@/components/events/TicketAffiliation';
 import { guestTicketContact } from '@/lib/ticket-categories';
+import { formatEventDateRange } from '@/lib/date-time';
 import { toast } from 'sonner';
 
 const defaultHero = 'https://media.chepetsaride.com/media-images/fa70812b-0345-4d35-b45b-3488def7c3e3.webp';
@@ -264,7 +265,6 @@ function PublicEventDetail({ event, accent }: {
   const affiliation = useTicketAffiliation(event?.id, dialogOpen);
   const { fees, feesLoading } = selection;
   const [form, setForm] = useState({ guestName: '', guestEmail: '', guestPhone: '' });
-  const eventDate = new Date(event.date);
   const eventImage = resolveImg(event.imageUrl);
   const openTicketDialog = () => {
     setDialogOpen(true);
@@ -345,7 +345,7 @@ function PublicEventDetail({ event, accent }: {
               {event.title}
             </h2>
             <div style={{ display: 'grid', gap: 10, color: '#475569', fontSize: 14, marginBottom: 20 }}>
-              <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><Calendar size={16} color={accent} /> {eventDate.toLocaleDateString('en-GB', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</span>
+              <span style={{ display: 'inline-flex', gap: 8, alignItems: 'flex-start' }}><Calendar size={16} color={accent} style={{ flexShrink: 0 }} /> {formatEventDateRange(event.date, event.endDate)}</span>
               {event.time && <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><Clock size={16} color={accent} /> {event.time}</span>}
               {event.location && <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><MapPin size={16} color={accent} /> {event.location}</span>}
             </div>

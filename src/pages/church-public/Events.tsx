@@ -1,5 +1,6 @@
 import type { PublicEvent } from './types';
 import { buildPublicEventUrl } from '@/lib/public-links';
+import { formatEventDateRange } from '@/lib/date-time';
 
 const DARK = '#121D39';
 
@@ -11,9 +12,9 @@ interface EventsProps {
 
 function EventCard({ event, accent }: { event: PublicEvent; accent: string }) {
   const date = new Date(event.date);
-  const month = date.toLocaleDateString('en-US', { month: 'short' }).toUpperCase();
-  const day = date.toLocaleDateString('en-US', { day: 'numeric' });
-  const weekday = date.toLocaleDateString('en-US', { weekday: 'short' });
+  const month = date.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' }).toUpperCase();
+  const day = date.toLocaleDateString('en-US', { day: 'numeric', timeZone: 'UTC' });
+  const dateRange = formatEventDateRange(event.date, event.endDate);
   const time = event.time || date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   const actionLabel = event.requiresTicket ? (event.isFree ? 'RSVP Free' : 'Get Tickets') : 'Open Event';
   const eventUrl = buildPublicEventUrl(event.id, null, event.availableChurches?.map(church => church.id));
@@ -47,7 +48,7 @@ function EventCard({ event, accent }: { event: PublicEvent; accent: string }) {
           <p style={{ color: DARK, fontSize: 9, fontWeight: 800, margin: '2px 0 0', letterSpacing: '0.1em' }}>{month}</p>
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <p style={{ color: 'rgba(255,255,255,0.85)', fontSize: 11, margin: '0 0 5px' }}>{weekday} - {time}</p>
+          <p style={{ color: 'rgba(255,255,255,0.85)', fontSize: 11, margin: '0 0 5px' }}>{dateRange}{time ? ` · ${time}` : ''}</p>
           <h3 style={{
             fontFamily: 'Georgia, serif',
             color: accent,
