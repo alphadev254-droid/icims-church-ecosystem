@@ -51,15 +51,16 @@ function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string;
     <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_240px]">
       <div className="space-y-2">
         {source ? <CertificateTemplateCanvas source={source} fields={settings} active={active} days={days} readOnly={readOnly} onPosition={setPosition} />
-          : <div className="rounded border border-dashed p-8 text-center text-sm text-muted-foreground">Upload your one-page certificate PDF to place the fields.</div>}
+          : <div className="rounded border border-dashed p-8 text-center text-sm text-muted-foreground">Upload a certificate image (PNG or JPG) to place the fields.</div>}
       </div>
       <fieldset disabled={readOnly || save.isPending} className="min-w-0 space-y-3">
         <Label className="flex items-center gap-2"><Checkbox checked={settings.enabled} disabled={readOnly || save.isPending}
           onCheckedChange={enabled => setSettings(current => ({ ...current, enabled: enabled === true }))} /> Enable certificates</Label>
-        <Label htmlFor="event-certificate-template">Certificate PDF</Label>
-        <Input id="event-certificate-template" type="file" accept="application/pdf,.pdf" onChange={event => {
+        <Label htmlFor="event-certificate-template">Certificate image (PNG or JPG)</Label>
+        <Input id="event-certificate-template" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" onChange={event => {
           const next = event.target.files?.[0];
-          if (next && next.size > 4_000_000) { event.target.value = ''; toast.error('Choose a PDF smaller than 4 MB.'); return; }
+          if (next && !['image/png', 'image/jpeg'].includes(next.type)) { event.target.value = ''; toast.error('Choose a PNG or JPG image.'); return; }
+          if (next && next.size > 4_000_000) { event.target.value = ''; toast.error('Choose an image smaller than 4 MB.'); return; }
           setFile(next ?? null);
         }} />
         {days > 1 && <div className="space-y-1">

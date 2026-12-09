@@ -31,6 +31,25 @@ export function CertificateTemplateCanvas({ source, fields, active, days, readOn
     setError(false);
     setReady(false);
     void (async () => {
+      if (source instanceof File && ['image/png', 'image/jpeg'].includes(source.type)) {
+        const bitmap = await createImageBitmap(source);
+        cleanup = () => bitmap.close();
+        if (bitmap.width > 12000 || bitmap.height > 12000 || bitmap.width * bitmap.height > 40_000_000) {
+          throw new Error('Image dimensions exceed the certificate template limit.');
+        }
+        if (cancelled || !ref.current) return;
+        const canvas = ref.current;
+        const logicalScale = 842 / Math.max(bitmap.width, bitmap.height);
+        const logicalWidth = bitmap.width * logicalScale;
+        const logicalHeight = bitmap.height * logicalScale;
+        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(width * pixelRatio);
+        canvas.height = Math.round(width * logicalHeight / logicalWidth * pixelRatio);
+        setPdfWidth(logicalWidth);
+        canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        setReady(true);
+        return;
+      }
       const [pdfjs, worker] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]);
       pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
       const data = typeof source === 'string'
@@ -65,7 +84,7 @@ export function CertificateTemplateCanvas({ source, fields, active, days, readOn
   }
 
   return <div className="space-y-2">
-    {error && <p role="alert" className="text-sm text-destructive">Use a valid one-page PDF in its original orientation.</p>}
+    {error && <p role="alert" className="text-sm text-destructive">Use a valid PNG or JPG image within the supported dimensions.</p>}
     <div ref={positionRef} className="relative overflow-hidden rounded border bg-white">
       <canvas ref={ref} className={ready ? 'block h-auto w-full' : 'hidden'} aria-label="Certificate template preview" />
       {ready && <div className="absolute inset-0 touch-none" onPointerDown={event => {
