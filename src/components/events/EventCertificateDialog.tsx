@@ -23,9 +23,18 @@ export function EventCertificateDialog({ event, onClose }: { event: { id: string
   </Dialog>;
 }
 
+function fieldWidth(field: CertificateField, fallback: number) {
+  if (field.width !== undefined) return field.width;
+  const available = field.align === 'center' ? Math.min(field.x, 1 - field.x) * 2
+    : field.align === 'right' ? field.x : 1 - field.x;
+  return Math.min(fallback, Math.max(0.04, available));
+}
+
 function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string; config: CertificateConfig; onSave: () => void }) {
   const [settings, setSettings] = useState<CertificateSettings>({
-    enabled: config.enabled, eligibility: config.eligibility, nameField: config.nameField, daysField: config.daysField,
+    enabled: config.enabled, eligibility: config.eligibility,
+    nameField: config.nameField ? { ...config.nameField, width: fieldWidth(config.nameField, 0.6) } : null,
+    daysField: config.daysField ? { ...config.daysField, width: fieldWidth(config.daysField, 0.42) } : null,
   });
   const [file, setFile] = useState<File | null>(null);
   const [active, setActive] = useState<'nameField' | 'daysField'>('nameField');
@@ -40,17 +49,20 @@ function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string;
   const activeField = settings[active];
   const readOnly = Boolean(config.finalizedAt);
   function setPosition(field: typeof active, x: number, y: number) {
-    setSettings(current => ({ ...current, [field]: { size: field === 'nameField' ? 28 : 14, align: 'center',
+    setSettings(current => ({ ...current, [field]: { size: field === 'nameField' ? 28 : 14, width: field === 'nameField' ? 0.6 : 0.42, align: 'center',
       ...current[field], x, y } }));
   }
   function updateField(change: Partial<CertificateField>) {
     if (activeField) setSettings(current => ({ ...current, [active]: { ...activeField, ...change } }));
   }
+  function resizeField(field: typeof active, width: number, size: number) {
+    setSettings(current => current[field] ? { ...current, [field]: { ...current[field]!, width, size } } : current);
+  }
 
   return <div className="space-y-4">
     <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_240px]">
       <div className="space-y-2">
-        {source ? <CertificateTemplateCanvas source={source} fields={settings} active={active} days={days} readOnly={readOnly} onPosition={setPosition} />
+        {source ? <CertificateTemplateCanvas source={source} fields={settings} active={active} days={days} readOnly={readOnly} onPosition={setPosition} onResize={resizeField} />
           : <div className="rounded border border-dashed p-8 text-center text-sm text-muted-foreground">Upload a certificate image (PNG or JPG) to place the fields.</div>}
       </div>
       <fieldset disabled={readOnly || save.isPending} className="min-w-0 space-y-3">
@@ -76,7 +88,7 @@ function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string;
             <SelectTrigger id="certificate-field"><SelectValue /></SelectTrigger>
             <SelectContent><SelectItem value="nameField">Participant name</SelectItem><SelectItem value="daysField">Days attended</SelectItem></SelectContent>
           </Select>
-          <p className="text-xs text-muted-foreground">Click the preview to place the field or drag it to adjust.</p>
+          <p className="text-xs text-muted-foreground">Drag the field to move it. Drag its right edge to change width, bottom edge to change text height, or the corner to resize both.</p>
           <Button size="sm" variant="outline" onClick={() => setPosition(active, 0.5, active === 'nameField' ? 0.5 : 0.65)}>Place in center</Button>
           {activeField && <div className="grid grid-cols-2 gap-2">
             <div><Label htmlFor="certificate-field-size">Font size</Label><Input id="certificate-field-size" type="number" min={8} max={96} value={activeField.size}

@@ -9,16 +9,24 @@ type Props = {
   days: number;
   readOnly: boolean;
   onPosition: (field: Field, x: number, y: number) => void;
+  onResize: (field: Field, width: number, size: number) => void;
 };
 
-export function CertificateTemplateCanvas({ source, fields, active, days, readOnly, onPosition }: Props) {
+type PointerAction = { field: Field; mode: 'move' | 'width' | 'height' | 'both'; x: number; y: number; width: number; size: number };
+
+function availableFieldWidth(field: CertificateField) {
+  return field.align === 'center' ? Math.min(field.x, 1 - field.x) * 2
+    : field.align === 'right' ? field.x : 1 - field.x;
+}
+
+export function CertificateTemplateCanvas({ source, fields, active, days, readOnly, onPosition, onResize }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const positionRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [pdfWidth, setPdfWidth] = useState(0);
   const [error, setError] = useState(false);
   const [ready, setReady] = useState(false);
-  const dragging = useRef<Field | null>(null);
+  const pointerAction = useRef<PointerAction | null>(null);
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
     if (positionRef.current) observer.observe(positionRef.current);
@@ -77,33 +85,65 @@ export function CertificateTemplateCanvas({ source, fields, active, days, readOn
     return () => { cancelled = true; cleanup?.(); };
   }, [source, width]);
 
-  function position(field: Field, clientX: number, clientY: number) {
-    const bounds = positionRef.current!.getBoundingClientRect();
+  function position(field: Field, clientX: number, clientY: number, bounds = positionRef.current!.getBoundingClientRect()) {
     const clamp = (value: number) => Math.min(0.99, Math.max(0.01, value));
     onPosition(field, clamp((clientX - bounds.left) / bounds.width), clamp((clientY - bounds.top) / bounds.height));
   }
+
+  function startPointer(event: React.PointerEvent<HTMLDivElement>) {
+    if (readOnly) return;
+    const fieldElement = (event.target as HTMLElement).closest<HTMLElement>('[data-field]');
+    const fieldKey = (fieldElement?.dataset.field as Field | undefined) ?? active;
+    const field = fields[fieldKey];
+    if (!field) return;
+    const handle = (event.target as HTMLElement).closest<HTMLElement>('[data-resize]')?.dataset.resize;
+    const mode = handle === 'width' || handle === 'height' || handle === 'both' ? handle : 'move';
+    event.currentTarget.setPointerCapture(event.pointerId);
+    pointerAction.current = { field: fieldKey, mode, x: event.clientX, y: event.clientY,
+      width: field.width ?? availableFieldWidth(field), size: field.size };
+    if (mode === 'move') position(fieldKey, event.clientX, event.clientY);
+  }
+
+  function movePointer(event: React.PointerEvent<HTMLDivElement>) {
+    const action = pointerAction.current;
+    if (!action) return;
+    if (action.mode === 'move') {
+      position(action.field, event.clientX, event.clientY);
+      return;
+    }
+    const bounds = positionRef.current!.getBoundingClientRect();
+    const dx = (event.clientX - action.x) / bounds.width;
+    const dy = (event.clientY - action.y) * (pdfWidth / width);
+    const field = fields[action.field]!;
+    const maxWidth = Math.max(0.04, availableFieldWidth(field));
+    const nextWidth = action.mode === 'height' ? action.width : Math.min(maxWidth, Math.max(0.04, action.width + dx));
+    const nextSize = action.mode === 'width' ? action.size : Math.min(96, Math.max(8, Math.round(action.size + dy)));
+    onResize(action.field, nextWidth, nextSize);
+  }
+
+  function stopPointer() { pointerAction.current = null; }
 
   return <div className="space-y-2">
     {error && <p role="alert" className="text-sm text-destructive">Use a valid PNG or JPG image within the supported dimensions.</p>}
     <div ref={positionRef} className="relative overflow-hidden rounded border bg-white">
       <canvas ref={ref} className={ready ? 'block h-auto w-full' : 'hidden'} aria-label="Certificate template preview" />
-      {ready && <div className="absolute inset-0 touch-none" onPointerDown={event => {
-        if (readOnly) return;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        const element = (event.target as HTMLElement).closest<HTMLElement>('[data-field]');
-        dragging.current = (element?.dataset.field as Field | undefined) ?? active;
-        position(dragging.current, event.clientX, event.clientY);
-      }} onPointerMove={event => {
-        if (dragging.current) position(dragging.current, event.clientX, event.clientY);
-      }} onPointerUp={() => { dragging.current = null; }} onPointerCancel={() => { dragging.current = null; }}>
+      {ready && <div className="absolute inset-0 touch-none" onPointerDown={startPointer}
+        onPointerMove={movePointer} onPointerUp={stopPointer} onPointerCancel={stopPointer}>
         {(['nameField', 'daysField'] as const).map(key => {
           const field = fields[key];
           if (!field) return null;
-          return <span key={key} data-field={key} className="absolute select-none whitespace-nowrap font-sans font-bold text-black outline outline-1 outline-primary/60"
-            style={{ left: `${field.x * 100}%`, top: `${field.y * 100}%`, fontSize: field.size * width / pdfWidth,
+          const fieldWidth = Math.min(field.width ?? availableFieldWidth(field), availableFieldWidth(field));
+          return <div key={key} data-field={key} className="absolute box-border select-none border border-dashed border-primary bg-primary/5 font-sans font-bold leading-tight text-black"
+            style={{ left: `${field.x * 100}%`, top: `${field.y * 100}%`, width: `${fieldWidth * 100}%`, minHeight: `${field.size * width / pdfWidth * 1.35}px`,
+              fontSize: field.size * width / pdfWidth, textAlign: field.align,
               transform: `translate(${field.align === 'center' ? '-50%' : field.align === 'right' ? '-100%' : '0'}, -50%)` }}>
-            {key === 'nameField' ? 'Sample Participant Name' : `Days attended: 1 of ${days}`}
-          </span>;
+            <span className="block break-words px-1">{key === 'nameField' ? 'Sample Participant Name' : `Days attended: 1 of ${days}`}</span>
+            {!readOnly && <>
+              <span data-resize="width" title="Drag to resize width" aria-label="Resize field width" className="absolute -right-1.5 top-1/2 h-5 w-3 -translate-y-1/2 cursor-ew-resize rounded-sm border border-primary bg-background" />
+              <span data-resize="height" title="Drag to resize text height" aria-label="Resize field height" className="absolute -bottom-1.5 left-1/2 h-3 w-5 -translate-x-1/2 cursor-ns-resize rounded-sm border border-primary bg-background" />
+              <span data-resize="both" title="Drag to resize width and height" aria-label="Resize field width and height" className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border border-primary bg-background" />
+            </>}
+          </div>;
         })}
       </div>}
     </div>

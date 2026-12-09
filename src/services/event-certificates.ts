@@ -1,6 +1,6 @@
 import apiClient from '@/lib/api-client';
 
-export type CertificateField = { x: number; y: number; size: number; align: 'left' | 'center' | 'right' };
+export type CertificateField = { x: number; y: number; size: number; width?: number; align: 'left' | 'center' | 'right' };
 export type CertificateSettings = {
   enabled: boolean;
   eligibility: 'any' | 'all';
