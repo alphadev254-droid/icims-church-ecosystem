@@ -1,6 +1,8 @@
 import React from 'react';
 import { createRoot, hydrateRoot } from 'react-dom/client';
+import { QueryClientProvider } from '@tanstack/react-query';
 import App from './App.tsx';
+import { queryClient } from './lib/query-client';
 import { getPublicPage } from './marketing/pages';
 import { applyPageMetadata } from './marketing/apply-head';
 import { appMetadata } from './marketing/seo';
@@ -40,7 +42,9 @@ async function mount() {
             Loading...
           </div>
         }>
-          <ChurchPublicPage slug={slug} />
+          <QueryClientProvider client={queryClient}>
+            <ChurchPublicPage slug={slug} />
+          </QueryClientProvider>
         </React.Suspense>
       </React.StrictMode>,
     );

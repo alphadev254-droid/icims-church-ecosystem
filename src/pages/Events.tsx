@@ -80,7 +80,7 @@ const schema = z.object({
   location: z.string().trim().min(1, 'Location required').max(191),
   type: z.enum(['service', 'meeting', 'conference', 'outreach', 'fellowship']),
   status: z.enum(['upcoming', 'ongoing', 'completed', 'cancelled']).default('upcoming'),
-  churchId: z.string().min(1, 'Church selection required'),
+  churchId: z.string().trim().default(''),
   contactEmail: z.string().trim().max(191).email('Valid email required').optional().or(z.literal('')),
   contactPhone: z.string().optional(),
   requiresTicket: z.boolean().default(false),
