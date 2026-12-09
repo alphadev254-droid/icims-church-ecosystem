@@ -15,6 +15,8 @@ import { AttendanceQrDialog } from '@/components/attendance/AttendanceQrDialog';
 import { AddAttendeesDialog } from '@/components/attendance/AddAttendeesDialog';
 import { ExportImportButtons } from '@/components/ExportImportButtons';
 import { formatTicketAffiliation } from '@/lib/ticket-affiliation';
+import { useEventParticipantCertificates } from '@/components/attendance/EventParticipantCertificates';
+import type { AttendanceParticipant } from '@/services/attendance';
 
 export default function AttendanceDetailPage() {
   const { id = '' } = useParams();
@@ -33,6 +35,12 @@ export default function AttendanceDetailPage() {
     queryKey: ['attendance-detail', id],
     queryFn: () => attendanceService.getById(id),
     enabled: !!id,
+  });
+  const eventCertificates = useEventParticipantCertificates(record?.eventId);
+  const attendeeCertificateActions = (person: AttendanceParticipant) => eventCertificates.attendeeActions({
+    participantId: person.id,
+    present: person.status === 'present',
+    key: person.userId ? `user:${person.userId}` : person.eventTicket ? `ticket:${person.eventTicket.id}` : `participant:${person.id}`,
   });
 
   const { data: participantsResponse, isLoading: participantsLoading } = useQuery({
@@ -347,6 +355,7 @@ export default function AttendanceDetailPage() {
                 Attended People
               </CardTitle>
               <p className="mt-1 text-xs text-muted-foreground">{filteredParticipants.length} of {participants.length} shown</p>
+              {eventCertificates.dayPicker}
             </div>
             <div className="flex flex-col gap-2 sm:items-end">
               <ExportImportButtons
@@ -425,6 +434,7 @@ export default function AttendanceDetailPage() {
                     {meta.ticketNumber && <span className="col-span-2">Ticket: <strong className="text-foreground">{meta.ticketNumber} · {meta.ticketCategory}</strong></span>}
                     {meta.ticketAffiliation && <span className="col-span-2">Affiliation: <strong className="text-foreground">{meta.ticketAffiliation}</strong></span>}
                     <span className="col-span-2">Checked in: {new Date(participant.checkedInAt).toLocaleString()}</span>
+                    <div className="col-span-2">{attendeeCertificateActions(participant)}</div>
                   </div>
                 </div>
               );
@@ -476,7 +486,10 @@ export default function AttendanceDetailPage() {
                         {meta.ticketAffiliation && <p className="max-w-56 text-xs">{meta.ticketAffiliation}</p>}
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">{participant.checkInMethod.replace(/_/g, ' ')}</TableCell>
-                      <TableCell className="text-right text-sm text-muted-foreground">{new Date(participant.checkedInAt).toLocaleString()}</TableCell>
+                      <TableCell className="text-right text-sm text-muted-foreground">
+                        {new Date(participant.checkedInAt).toLocaleString()}
+                        {attendeeCertificateActions(participant)}
+                      </TableCell>
                     </TableRow>
                   );
                 }) : (

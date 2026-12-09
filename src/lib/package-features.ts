@@ -21,6 +21,7 @@ export const PACKAGE_FEATURES = {
   EVENT_ONLINE_PAYMENTS: 'event_online_payments',
   EVENT_MANUAL_PAYMENTS: 'event_manual_payments',
   EVENT_ATTENDANCE: 'event_attendance',
+  EVENT_CERTIFICATES: 'event_certificates',
   EVENT_TICKET_SCANNING: 'event_ticket_scanning',
   EVENT_REPORTS: 'event_reports',
   SCHEDULER_CALENDAR_VIEW: 'scheduler_calendar_view',

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ChevronDown, ChevronRight, Download } from 'lucide-react';
 import { toast } from 'sonner';
+import { OwnEventCertificate } from '@/components/events/CertificateDownloadButton';
 
 export default function MyTicketsPage() {
   const [searchParams] = useSearchParams();
@@ -27,6 +28,11 @@ export default function MyTicketsPage() {
   const filteredTickets = eventId 
     ? tickets.filter((t: any) => t.eventId === eventId)
     : tickets;
+  const certificateEvents: Array<{ id: string; title: string }> = Array.from(new Map<string, { id: string; title: string }>(
+    filteredTickets
+      .filter((ticket: any) => ticket.eventId && ticket.event?.title)
+      .map((ticket: any): [string, { id: string; title: string }] => [ticket.eventId, { id: ticket.eventId, title: ticket.event.title }]),
+  ).values());
 
   const statusColor = (status: string) => {
     switch (status) {
@@ -57,6 +63,16 @@ export default function MyTicketsPage() {
         <h1 className="font-heading text-xl sm:text-2xl font-bold">My Tickets</h1>
         <p className="text-xs sm:text-sm text-muted-foreground">{filteredTickets.length} ticket(s)</p>
       </div>
+
+      {!isLoading && certificateEvents.length > 0 && <section aria-label="Event participation certificates" className="space-y-3">
+        <h2 className="font-heading text-lg font-semibold">Participation certificates</h2>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {certificateEvents.map(event => <div key={event.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+            <span className="text-sm font-medium">{event.title}</span>
+            <OwnEventCertificate eventId={event.id} />
+          </div>)}
+        </div>
+      </section>}
 
       {isLoading ? (
         <div className="flex items-center justify-center py-12">

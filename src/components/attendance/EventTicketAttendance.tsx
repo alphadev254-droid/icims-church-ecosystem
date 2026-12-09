@@ -13,6 +13,7 @@ import { AttendanceScannerPanel } from '@/pages/AttendanceScanner';
 import { useRole } from '@/hooks/useRole';
 import { useHasFeature } from '@/hooks/usePackageFeatures';
 import { PACKAGE_FEATURES } from '@/lib/package-features';
+import { useEventParticipantCertificates } from './EventParticipantCertificates';
 
 import { CheckCircle2, QrCode } from 'lucide-react';
 import { ExportImportButtons } from '@/components/ExportImportButtons';
@@ -24,6 +25,7 @@ export type TicketAttendanceEvent = Pick<EventOption, 'id' | 'title' | 'date' | 
 export function EventTicketAttendance({ event: selectedEvent }: { event: TicketAttendanceEvent }) {
   const navigate = useNavigate();
   const selectedEventId = selectedEvent.id;
+  const eventCertificates = useEventParticipantCertificates(selectedEventId);
   const [scanner, setScanner] = useState<{ eventId: string; attendanceId: string } | null>(null);
   const [scannerVisible, setScannerVisible] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -157,6 +159,7 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
       {selectedEventId && (
         <Card>
           <CardContent className="p-0">
+            {eventCertificates.dayPicker && <div className="p-4">{eventCertificates.dayPicker}</div>}
             {categories.size > 1 && <div className="max-w-xs space-y-1 p-4">
               <Label htmlFor="attendance-category-filter">Ticket category</Label>
               <Select value={categoryFilter} onValueChange={setCategoryFilter}>
@@ -225,6 +228,11 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
                               </div>
                             )}
                             {ticket.attended && ticket.attendedAt && <p className="mt-1 text-xs text-muted-foreground">{new Date(ticket.attendedAt).toLocaleString()}</p>}
+                            {eventCertificates.attendeeActions({
+                              ticketId: ticket.id,
+                              key: ticket.certificateUserId ? `user:${ticket.certificateUserId}` : `ticket:${ticket.id}`,
+                              present: ticket.attended,
+                            })}
                           </TableCell>
                         </TableRow>
                       ))}

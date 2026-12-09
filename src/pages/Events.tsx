@@ -8,6 +8,8 @@ import { jsPDF } from 'jspdf';
 import imageCompression from 'browser-image-compression';
 import { eventsService, type ChurchEvent } from '@/services/events';
 import { TicketCategoryEditor } from '@/components/events/TicketCategoryEditor';
+import { EventCertificateDialog } from '@/components/events/EventCertificateDialog';
+import { OwnEventCertificate } from '@/components/events/CertificateDownloadButton';
 import { TicketCategoryPicker } from '@/components/events/TicketCategoryPicker';
 import { ticketCategoriesInput } from '@/lib/ticket-categories';
 import { ResourceBookingDialog, type BookingActivity } from '@/components/resource-booking/ResourceBookingDialog';
@@ -1048,6 +1050,7 @@ export default function EventsPage() {
   const [deleteEvent, setDeleteEvent] = useState<ChurchEvent | null>(null);
   const [expandImage, setExpandImage] = useState<string | null>(null);
   const [viewEvent, setViewEvent] = useState<ChurchEvent | null>(null);
+  const [certificateEvent, setCertificateEvent] = useState<ChurchEvent | null>(null);
   const [programEvent, setProgramEvent] = useState<ChurchEvent | null>(null);
   const [bookingActivity, setBookingActivity] = useState<BookingActivity | null>(null);
   const [shareEvent, setShareEvent] = useState<ChurchEvent | null>(null);
@@ -1073,6 +1076,8 @@ export default function EventsPage() {
   const hasEventReportsFeature = useHasFeature(PACKAGE_FEATURES.EVENT_REPORTS);
   const hasAttendanceFeature = useHasFeature('attendance_tracking');
   const hasEventAttendanceFeature = useHasFeature(PACKAGE_FEATURES.EVENT_ATTENDANCE);
+  const hasEventCertificatesFeature = useHasFeature(PACKAGE_FEATURES.EVENT_CERTIFICATES);
+  const canManageEventCertificates = hasEventCertificatesFeature && hasPermission('event_certificates:manage');
   const hasSchedulerCreationFeature = useHasFeature(PACKAGE_FEATURES.SCHEDULER_EVENT_CREATION);
   const hasSchedulerRecurringFeature = useHasFeature(PACKAGE_FEATURES.SCHEDULER_RECURRING_EVENTS);
   const canBookResources = useHasFeature(PACKAGE_FEATURES.SCHEDULER_RESOURCE_BOOKING) && hasPermission('resource_booking:request');
@@ -1645,6 +1650,11 @@ export default function EventsPage() {
                         </DropdownMenuItem>
                       )}
                       {canBookResources && event.status !== 'cancelled' && event.recordType !== 'scheduled_source' && <DropdownMenuItem className="gap-2" onClick={() => setBookingActivity({ type: 'event', id: event.id, churchId: event.churchId, title: event.title, startsAt: `${event.date.slice(0, 10)}T${event.time}:00`, endsAt: event.endTime ? `${event.endDate.slice(0, 10)}T${event.endTime}:00` : undefined })}>Book resources</DropdownMenuItem>}
+                      {canManageEventCertificates && event.status !== 'cancelled' && event.recordType !== 'scheduled_source' && (
+                        <DropdownMenuItem className="gap-2" onClick={() => setCertificateEvent(event)}>
+                          <FileText className="h-4 w-4" /> Certificates
+                        </DropdownMenuItem>
+                      )}
                       {hasPermission('attendance:read') && hasAttendanceFeature && hasEventAttendanceFeature && (
                         <DropdownMenuItem className="gap-2" onClick={() => navigate(`/dashboard/attendance?tab=events&eventId=${encodeURIComponent(event.id)}`)}>
                           <QrCode className="h-4 w-4" /> Add attendance
@@ -1967,6 +1977,7 @@ export default function EventsPage() {
       </AlertDialog>
 
       {/* View Dialog */}
+      {certificateEvent && <EventCertificateDialog key={certificateEvent.id} event={certificateEvent} onClose={() => setCertificateEvent(null)} />}
       <Dialog open={!!viewEvent} onOpenChange={() => setViewEvent(null)}>
         <DialogContent className="max-w-sm sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -2014,6 +2025,7 @@ export default function EventsPage() {
                     Sales end: {new Date(viewEvent.ticketSalesCutoff).toLocaleString()}
                   </div>
                 )}
+                <OwnEventCertificate eventId={viewEvent.id} />
               </div>
             </div>
           )}

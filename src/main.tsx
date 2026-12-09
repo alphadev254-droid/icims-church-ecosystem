@@ -33,7 +33,7 @@ window.addEventListener('load', () => {
 const root = document.getElementById('root')!;
 
 async function mount() {
-  if (slug) {
+  if (slug && !window.location.pathname.startsWith('/certificate/')) {
     applyPageMetadata(appMetadata);
     createRoot(root).render(
       <React.StrictMode>

@@ -65,6 +65,7 @@ const Withdrawals = lazy(() => import("./pages/Withdrawals"));
 const RequestWithdrawal = lazy(() => import("./pages/RequestWithdrawal"));
 const EventTickets = lazy(() => import("./pages/EventTickets"));
 const PublicEvent = lazy(() => import("./pages/PublicEvent"));
+const CertificateDownload = lazy(() => import("./pages/CertificateDownload"));
 const PublicCampaign = lazy(() => import("./pages/PublicCampaign"));
 const PaymentCallback = lazy(() => import("./pages/PaymentCallback"));
 const PublicInvoicePayment = lazy(() => import("./pages/PublicInvoicePayment"));
@@ -148,6 +149,7 @@ const App = ({ Router = BrowserRouter, initialPublicPage }: AppProps) => {
               <Route path="/attendance/enter/:token" element={<PublicAttendanceEntry />} />
               <Route path="/attendance/scan/:token" element={<PublicAttendanceScanner />} />
               <Route path="/check-in/:token" element={<PublicQrCheckInPage />} />
+              <Route path="/certificate/:token" element={<CertificateDownload />} />
 
               {/* Auth routes */}
               <Route path="/login" element={<Login />} />

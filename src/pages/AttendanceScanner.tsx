@@ -108,6 +108,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
       qc.invalidateQueries({ queryKey: ['attendance-detail', id] });
       qc.invalidateQueries({ queryKey: ['attendance-participants', id] });
       if (record?.eventId) qc.invalidateQueries({ queryKey: ['event-tickets', record.eventId] });
+      if (record?.eventId) qc.invalidateQueries({ queryKey: ['event-attendance-days', record.eventId] });
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Could not check in the attendee');

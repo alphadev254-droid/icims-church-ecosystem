@@ -1,0 +1,62 @@
+import { useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useRole } from '@/hooks/useRole';
+import { useHasFeature } from '@/hooks/usePackageFeatures';
+import { PACKAGE_FEATURES } from '@/lib/package-features';
+import { apiErrorMessage } from '@/lib/api-error';
+import { eventCertificates } from '@/services/event-certificates';
+import { CertificateDownloadButton } from '@/components/events/CertificateDownloadButton';
+
+type Target = { key: string; participantId?: string; ticketId?: string; present?: boolean };
+
+export function useEventParticipantCertificates(eventId?: string | null) {
+  const feature = useHasFeature(PACKAGE_FEATURES.EVENT_CERTIFICATES);
+  const { hasPermission } = useRole();
+  const canEdit = hasPermission('attendance:update');
+  const canReadAttendance = hasPermission('attendance:read');
+  const canDownload = canReadAttendance && hasPermission('event_certificates:download_any');
+  const qc = useQueryClient();
+  const [selectedDay, setSelectedDay] = useState('');
+  const daysQuery = useQuery({
+    queryKey: ['event-attendance-days', eventId], queryFn: () => eventCertificates.getDays(eventId!),
+    enabled: Boolean(eventId && feature && canReadAttendance),
+  });
+  const certificates = useQuery({
+    queryKey: ['issued-event-certificates', eventId], queryFn: () => eventCertificates.listIssued(eventId!),
+    enabled: Boolean(eventId && feature && canDownload),
+  });
+  const days = daysQuery.data?.days ?? [];
+  const today = daysQuery.data?.today ?? '';
+  const day = days.includes(selectedDay) ? selectedDay : days.includes(today) ? today : days[0];
+  const certificateIds = useMemo(() => new Map(certificates.data?.map(item => [item.attendeeKey, item.id])), [certificates.data]);
+  const checkIns = useMemo(() => new Set(daysQuery.data?.checkIns.filter(item => item.day === day).map(item => item.attendeeKey)), [daysQuery.data, day]);
+  const markDay = useMutation({
+    mutationFn: ({ target, present }: { target: Target; present: boolean }) =>
+      eventCertificates.saveDay(eventId!, { participantId: target.participantId, ticketId: target.ticketId }, day, present),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['event-attendance-days', eventId] }),
+    onError: error => toast.error(apiErrorMessage(error, 'Could not update daily attendance')),
+  });
+  const dayPicker = days.length > 1 && <div className="max-w-xs space-y-1">
+    <Label>Event day</Label>
+    <Select value={day} onValueChange={setSelectedDay}>
+      <SelectTrigger aria-label="Event day"><SelectValue /></SelectTrigger>
+      <SelectContent>{days.map(value => <SelectItem key={value} value={value}>{new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}</SelectItem>)}</SelectContent>
+    </Select>
+  </div>;
+  function attendeeActions(target: Target) {
+    const id = certificateIds.get(target.key);
+    if (!eventId || (!id && days.length < 2)) return null;
+    return <div className="flex flex-wrap items-center gap-2">
+      {days.length > 1 && target.present !== false && <label className="flex items-center gap-2 text-xs">
+        <Checkbox checked={checkIns.has(target.key)} disabled={!canEdit || !day || day > today || !!daysQuery.data?.finalizedAt || markDay.isPending}
+          onCheckedChange={checked => markDay.mutate({ target, present: checked === true })} /> Present on selected day
+      </label>}
+      {id && <CertificateDownloadButton path={`/events/${eventId}/certificates/${id}`} />}
+    </div>;
+  }
+  return { dayPicker, attendeeActions };
+}
