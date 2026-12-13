@@ -32,7 +32,8 @@ function fieldWidth(field: CertificateField, fallback: number) {
 
 function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string; config: CertificateConfig; onSave: () => void }) {
   const [settings, setSettings] = useState<CertificateSettings>({
-    enabled: config.enabled, eligibility: config.eligibility,
+    enabled: config.enabled, eligibility: config.eligibility === 'any' ? 'minimum' : config.eligibility,
+    minimumDays: config.minimumDays ?? 1,
     nameField: config.nameField ? { ...config.nameField, width: fieldWidth(config.nameField, 0.6) } : null,
     daysField: config.daysField ? { ...config.daysField, width: fieldWidth(config.daysField, 0.42) } : null,
   });
@@ -49,6 +50,9 @@ function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string;
   });
   const source = file ?? (removeTemplate ? null : config.template);
   const days = config.eventDays.length;
+  const minimum = settings.minimumDays;
+  const invalidMinimum = settings.eligibility === 'minimum'
+    && (minimum === null || !Number.isInteger(minimum) || minimum < 1 || minimum > days);
   const activeField = settings[active];
   const readOnly = Boolean(config.finalizedAt);
   function setPosition(field: typeof active, x: number, y: number) {
@@ -107,19 +111,43 @@ function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string;
               setRemoveTemplate(false);
             }} />
         </div>
-        {days > 1 && <div className="space-y-1">
+        {(days > 1 || invalidMinimum) && <div className="space-y-2">
           <Label htmlFor="certificate-eligibility">Eligibility</Label>
           <Select value={settings.eligibility} disabled={readOnly || save.isPending} onValueChange={(eligibility: CertificateSettings['eligibility']) => setSettings(value => ({ ...value, eligibility }))}>
             <SelectTrigger id="certificate-eligibility"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="any">Any event day</SelectItem><SelectItem value="all">All event days</SelectItem></SelectContent>
+            <SelectContent><SelectItem value="minimum">Minimum days attended</SelectItem><SelectItem value="all">All event days</SelectItem></SelectContent>
           </Select>
+          {settings.eligibility === 'minimum' && <div className="space-y-1">
+            <Label htmlFor="certificate-minimum-days">Minimum days</Label>
+            <Input id="certificate-minimum-days" type="number" min={1} max={days} step={1} value={minimum ?? ''}
+              aria-invalid={invalidMinimum} aria-describedby="certificate-minimum-days-help"
+              onChange={event => {
+                const value = event.currentTarget.valueAsNumber;
+                setSettings(current => ({ ...current, minimumDays: Number.isNaN(value) ? null : value }));
+              }} />
+            <p id="certificate-minimum-days-help" className={invalidMinimum ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
+              {invalidMinimum ? `Enter a whole number from 1 to ${days}.` : 'Enter 1 to qualify someone who attended any event day.'}
+            </p>
+          </div>}
         </div>}
         {source && <div className="space-y-2">
           <Label htmlFor="certificate-field">Field to position</Label>
           <Select value={active} onValueChange={(value: typeof active) => setActive(value)}>
             <SelectTrigger id="certificate-field"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="nameField">Participant name</SelectItem><SelectItem value="daysField">Days attended</SelectItem></SelectContent>
+            <SelectContent>
+              <SelectItem value="nameField">Participant name</SelectItem>
+              {settings.daysField && <SelectItem value="daysField">Days attended</SelectItem>}
+            </SelectContent>
           </Select>
+          {!readOnly && (settings.daysField
+            ? <Button type="button" size="sm" variant="outline" onClick={() => {
+              setSettings(current => ({ ...current, daysField: null }));
+              setActive('nameField');
+            }}>Remove days attended</Button>
+            : <Button type="button" size="sm" variant="outline" onClick={() => {
+              setPosition('daysField', 0.5, 0.65);
+              setActive('daysField');
+            }}>Add days attended (optional)</Button>)}
           <p className="text-xs text-muted-foreground">Drag the field to move it. Drag its right edge to change width, bottom edge to change text height, or the corner to resize both.</p>
           <Button size="sm" variant="outline" onClick={() => setPosition(active, 0.5, active === 'nameField' ? 0.5 : 0.65)}>Place in center</Button>
           {activeField && <div className="grid grid-cols-2 gap-2">
@@ -135,8 +163,8 @@ function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string;
     </div>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="text-sm text-muted-foreground">{readOnly ? 'Certificates for this event have been finalized.' : 'ICIMS issues certificates automatically after the event closes and emails attendees with an email address.'}</p>
-      {!readOnly && <Button onClick={() => save.mutate()} disabled={save.isPending || Boolean(file && file !== previewedFile)
-        || (!removeTemplate && settings.enabled && (!source || !settings.nameField || !settings.daysField))}>
+      {!readOnly && <Button onClick={() => save.mutate()} disabled={save.isPending || invalidMinimum || Boolean(file && file !== previewedFile)
+        || (!removeTemplate && settings.enabled && (!source || !settings.nameField))}>
         {save.isPending ? 'Saving…' : 'Save settings'}
       </Button>}
     </div>

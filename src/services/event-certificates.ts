@@ -3,7 +3,8 @@ import apiClient from '@/lib/api-client';
 export type CertificateField = { x: number; y: number; size: number; width?: number; align: 'left' | 'center' | 'right' };
 export type CertificateSettings = {
   enabled: boolean;
-  eligibility: 'any' | 'all';
+  eligibility: 'any' | 'all' | 'minimum';
+  minimumDays: number | null;
   nameField: CertificateField | null;
   daysField: CertificateField | null;
 };

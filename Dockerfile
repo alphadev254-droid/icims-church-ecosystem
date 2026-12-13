@@ -23,6 +23,11 @@ RUN npm run build
 
 FROM nginx:alpine
 
+# Older Nginx MIME tables omit the extension used by the PDF.js worker.
+RUN if ! grep -Eq '^[[:space:]]*(application|text)/javascript[[:space:]]+([^;]*[[:space:]])?mjs([[:space:]]|;)' /etc/nginx/mime.types; then \
+      sed -i '/^types[[:space:]]*{/a\    application/javascript mjs;' /etc/nginx/mime.types; \
+    fi
+
 COPY --from=builder /app/dist /usr/share/nginx/html
 
 COPY deploy/nginx/docker.conf /etc/nginx/conf.d/default.conf
