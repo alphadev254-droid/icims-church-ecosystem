@@ -15,6 +15,8 @@ type Props = {
 
 type PointerAction = { field: Field; mode: 'move' | 'width' | 'height' | 'both'; x: number; y: number; width: number; size: number };
 
+const MAX_PREVIEW_EDGE = 2400;
+
 function availableFieldWidth(field: CertificateField) {
   return field.align === 'center' ? Math.min(field.x, 1 - field.x) * 2
     : field.align === 'right' ? field.x : 1 - field.x;
@@ -34,7 +36,7 @@ export function CertificateTemplateCanvas({ source, fields, active, days, readOn
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
-    if (!width || !ref.current) return;
+    if (!ref.current) return;
     let cancelled = false;
     let cleanup: (() => void) | undefined;
     setError(null);
@@ -49,10 +51,11 @@ export function CertificateTemplateCanvas({ source, fields, active, days, readOn
             return;
           }
           const canvas = ref.current;
-          const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-          canvas.width = Math.max(1, Math.round(width * pixelRatio));
-          canvas.height = Math.max(1, Math.round(width * bitmap.height / bitmap.width * pixelRatio));
-          setPdfWidth(842 * bitmap.width / Math.max(bitmap.width, bitmap.height));
+          const longestEdge = Math.max(bitmap.width, bitmap.height);
+          const scale = Math.min(1, MAX_PREVIEW_EDGE / longestEdge);
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+          setPdfWidth(842 * bitmap.width / longestEdge);
           canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
           setReady(true);
           onFileReady(source);
@@ -86,11 +89,11 @@ export function CertificateTemplateCanvas({ source, fields, active, days, readOn
         return;
       }
       const canvas = ref.current;
-      const originalWidth = original.width;
-      setPdfWidth(originalWidth);
-      const viewport = page.getViewport({ scale: width * Math.min(window.devicePixelRatio || 1, 2) / originalWidth });
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
+      setPdfWidth(original.width);
+      // CSS sizes the preview. Scrollbar changes should only resize the overlays.
+      const viewport = page.getViewport({ scale: MAX_PREVIEW_EDGE / Math.max(original.width, original.height) });
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
       const render = page.render({ canvasContext: canvas.getContext('2d')!, viewport });
       cleanup = () => { render.cancel(); void documentTask.destroy(); };
       await render.promise;
@@ -107,7 +110,7 @@ export function CertificateTemplateCanvas({ source, fields, active, days, readOn
           : 'Could not display this image. Choose a valid PNG or JPG file.');
     });
     return () => { cancelled = true; cleanup?.(); };
-  }, [source, width, onFileReady]);
+  }, [source, onFileReady]);
 
   function position(field: Field, clientX: number, clientY: number, bounds = positionRef.current!.getBoundingClientRect()) {
     const clamp = (value: number) => Math.min(0.99, Math.max(0.01, value));
