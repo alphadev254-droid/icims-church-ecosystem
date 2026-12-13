@@ -10,6 +10,7 @@ type Props = {
   readOnly: boolean;
   onPosition: (field: Field, x: number, y: number) => void;
   onResize: (field: Field, width: number, size: number) => void;
+  onFileReady: (file: File) => void;
 };
 
 type PointerAction = { field: Field; mode: 'move' | 'width' | 'height' | 'both'; x: number; y: number; width: number; size: number };
@@ -19,12 +20,12 @@ function availableFieldWidth(field: CertificateField) {
     : field.align === 'right' ? field.x : 1 - field.x;
 }
 
-export function CertificateTemplateCanvas({ source, fields, active, days, readOnly, onPosition, onResize }: Props) {
+export function CertificateTemplateCanvas({ source, fields, active, days, readOnly, onPosition, onResize, onFileReady }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const positionRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [pdfWidth, setPdfWidth] = useState(0);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const pointerAction = useRef<PointerAction | null>(null);
   useEffect(() => {
@@ -36,29 +37,34 @@ export function CertificateTemplateCanvas({ source, fields, active, days, readOn
     if (!width || !ref.current) return;
     let cancelled = false;
     let cleanup: (() => void) | undefined;
-    setError(false);
+    setError(null);
     setReady(false);
     void (async () => {
-      if (source instanceof File && ['image/png', 'image/jpeg'].includes(source.type)) {
-        const bitmap = await createImageBitmap(source);
-        cleanup = () => bitmap.close();
-        if (bitmap.width > 12000 || bitmap.height > 12000 || bitmap.width * bitmap.height > 40_000_000) {
-          throw new Error('Image dimensions exceed the certificate template limit.');
+      if (source instanceof File && !/\.pdf$/i.test(source.name)) {
+        const bitmap = await createImageBitmap(source, { imageOrientation: 'none' });
+        try {
+          if (cancelled || !ref.current) return;
+          if (bitmap.width > 12000 || bitmap.height > 12000 || bitmap.width * bitmap.height > 40_000_000) {
+            setError('Choose a smaller image. The limit is 12,000 pixels per side and 40 megapixels total.');
+            return;
+          }
+          const canvas = ref.current;
+          const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+          canvas.width = Math.max(1, Math.round(width * pixelRatio));
+          canvas.height = Math.max(1, Math.round(width * bitmap.height / bitmap.width * pixelRatio));
+          setPdfWidth(842 * bitmap.width / Math.max(bitmap.width, bitmap.height));
+          canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          setReady(true);
+          onFileReady(source);
+          return;
+        } finally {
+          bitmap.close();
         }
-        if (cancelled || !ref.current) return;
-        const canvas = ref.current;
-        const logicalScale = 842 / Math.max(bitmap.width, bitmap.height);
-        const logicalWidth = bitmap.width * logicalScale;
-        const logicalHeight = bitmap.height * logicalScale;
-        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.width = Math.round(width * pixelRatio);
-        canvas.height = Math.round(width * logicalHeight / logicalWidth * pixelRatio);
-        setPdfWidth(logicalWidth);
-        canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        setReady(true);
-        return;
       }
-      const [pdfjs, worker] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]);
+      const [pdfjs, worker] = await Promise.all([
+        import('pdfjs-dist/legacy/build/pdf.mjs'),
+        import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
+      ]);
       pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
       const data = typeof source === 'string'
         ? Uint8Array.from(atob(source), value => value.charCodeAt(0))
@@ -67,12 +73,20 @@ export function CertificateTemplateCanvas({ source, fields, active, days, readOn
       const documentTask = pdfjs.getDocument({ data, isEvalSupported: false });
       cleanup = () => { void documentTask.destroy(); };
       const pdf = await documentTask.promise;
-      if (pdf.numPages !== 1) throw new Error('Only one page is supported.');
+      if (cancelled) return;
+      if (pdf.numPages !== 1) {
+        setError('Export the certificate as a single-page PDF and select it again.');
+        return;
+      }
       const page = await pdf.getPage(1);
-      if (page.rotate !== 0) throw new Error('Use an unrotated PDF.');
       if (cancelled || !ref.current) return;
+      const original = page.getViewport({ scale: 1 });
+      if (original.width < 1 || original.height < 1 || original.width > 2500 || original.height > 2500) {
+        setError('Export the certificate as a PDF with a standard page size.');
+        return;
+      }
       const canvas = ref.current;
-      const originalWidth = page.getViewport({ scale: 1 }).width;
+      const originalWidth = original.width;
       setPdfWidth(originalWidth);
       const viewport = page.getViewport({ scale: width * Math.min(window.devicePixelRatio || 1, 2) / originalWidth });
       canvas.width = viewport.width;
@@ -80,10 +94,20 @@ export function CertificateTemplateCanvas({ source, fields, active, days, readOn
       const render = page.render({ canvasContext: canvas.getContext('2d')!, viewport });
       cleanup = () => { render.cancel(); void documentTask.destroy(); };
       await render.promise;
-      if (!cancelled) setReady(true);
-    })().catch(() => { if (!cancelled) setError(true); });
+      if (!cancelled) {
+        setReady(true);
+        if (source instanceof File) onFileReady(source);
+      }
+    })().catch(() => {
+      if (cancelled) return;
+      setError(typeof source === 'string'
+        ? 'Could not display the saved template. You can download it or choose a replacement.'
+        : /\.pdf$/i.test(source.name)
+          ? 'Could not display this PDF. Choose an unlocked PDF or upload the design as an image.'
+          : 'Could not display this image. Choose a valid PNG or JPG file.');
+    });
     return () => { cancelled = true; cleanup?.(); };
-  }, [source, width]);
+  }, [source, width, onFileReady]);
 
   function position(field: Field, clientX: number, clientY: number, bounds = positionRef.current!.getBoundingClientRect()) {
     const clamp = (value: number) => Math.min(0.99, Math.max(0.01, value));
@@ -95,7 +119,10 @@ export function CertificateTemplateCanvas({ source, fields, active, days, readOn
     const fieldElement = (event.target as HTMLElement).closest<HTMLElement>('[data-field]');
     const fieldKey = (fieldElement?.dataset.field as Field | undefined) ?? active;
     const field = fields[fieldKey];
-    if (!field) return;
+    if (!field) {
+      position(fieldKey, event.clientX, event.clientY);
+      return;
+    }
     const handle = (event.target as HTMLElement).closest<HTMLElement>('[data-resize]')?.dataset.resize;
     const mode = handle === 'width' || handle === 'height' || handle === 'both' ? handle : 'move';
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -124,7 +151,7 @@ export function CertificateTemplateCanvas({ source, fields, active, days, readOn
   function stopPointer() { pointerAction.current = null; }
 
   return <div className="space-y-2">
-    {error && <p role="alert" className="text-sm text-destructive">Use a valid PNG or JPG image within the supported dimensions.</p>}
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <div ref={positionRef} className="relative overflow-hidden rounded border bg-white">
       <canvas ref={ref} className={ready ? 'block h-auto w-full' : 'hidden'} aria-label="Certificate template preview" />
       {ready && <div className="absolute inset-0 touch-none" onPointerDown={startPointer}

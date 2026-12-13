@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -8,7 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { apiErrorMessage } from '@/lib/api-error';
-import { eventCertificates, type CertificateConfig, type CertificateField, type CertificateSettings } from '@/services/event-certificates';
+import { downloadCertificateTemplate, eventCertificates, type CertificateConfig, type CertificateField, type CertificateSettings } from '@/services/event-certificates';
 import { CertificateTemplateCanvas } from './CertificateTemplateCanvas';
 
 export function EventCertificateDialog({ event, onClose }: { event: { id: string; title: string }; onClose: () => void }) {
@@ -16,7 +16,7 @@ export function EventCertificateDialog({ event, onClose }: { event: { id: string
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl lg:max-w-5xl">
       <DialogHeader><DialogTitle>Participation certificates</DialogTitle><DialogDescription>{event.title}</DialogDescription></DialogHeader>
-      {config.data ? <CertificateSettingsForm eventId={event.id} config={config.data} onSave={onClose} />
+      {config.data ? <CertificateSettingsForm key={event.id} eventId={event.id} config={config.data} onSave={onClose} />
         : config.isError ? <Button variant="outline" onClick={() => void config.refetch()}>Retry loading settings</Button>
         : <p role="status">Loading certificate settings…</p>}
     </DialogContent>
@@ -37,14 +37,17 @@ function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string;
     daysField: config.daysField ? { ...config.daysField, width: fieldWidth(config.daysField, 0.42) } : null,
   });
   const [file, setFile] = useState<File | null>(null);
+  const [previewedFile, setPreviewedFile] = useState<File | null>(null);
+  const [removeTemplate, setRemoveTemplate] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [active, setActive] = useState<'nameField' | 'daysField'>('nameField');
   const qc = useQueryClient();
   const save = useMutation({
-    mutationFn: () => eventCertificates.saveConfig(eventId, settings, file),
+    mutationFn: () => eventCertificates.saveConfig(eventId, { ...settings, enabled: settings.enabled && !removeTemplate }, file, removeTemplate),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ['event-certificate-config', eventId] }); toast.success('Certificate settings saved'); onSave(); },
     onError: error => toast.error(apiErrorMessage(error, 'Could not save certificate settings')),
   });
-  const source = file ?? config.template;
+  const source = file ?? (removeTemplate ? null : config.template);
   const days = config.eventDays.length;
   const activeField = settings[active];
   const readOnly = Boolean(config.finalizedAt);
@@ -58,23 +61,52 @@ function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string;
   function resizeField(field: typeof active, width: number, size: number) {
     setSettings(current => current[field] ? { ...current, [field]: { ...current[field]!, width, size } } : current);
   }
+  function showSavedTemplate() {
+    if (!config.template) return;
+    try { downloadCertificateTemplate(config.template); }
+    catch { toast.error('Could not download the saved template.'); }
+  }
 
   return <div className="space-y-4">
     <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_240px]">
       <div className="space-y-2">
-        {source ? <CertificateTemplateCanvas source={source} fields={settings} active={active} days={days} readOnly={readOnly} onPosition={setPosition} onResize={resizeField} />
-          : <div className="rounded border border-dashed p-8 text-center text-sm text-muted-foreground">Upload a certificate image (PNG or JPG) to place the fields.</div>}
+        {source ? <CertificateTemplateCanvas source={source} fields={settings} active={active} days={days}
+          readOnly={readOnly || save.isPending} onPosition={setPosition} onResize={resizeField} onFileReady={setPreviewedFile} />
+          : <div className="rounded border border-dashed p-8 text-center text-sm text-muted-foreground">Upload a PDF, PNG, or JPG to preview the certificate and place its fields.</div>}
       </div>
       <fieldset disabled={readOnly || save.isPending} className="min-w-0 space-y-3">
-        <Label className="flex items-center gap-2"><Checkbox checked={settings.enabled} disabled={readOnly || save.isPending}
+        <Label className="flex items-center gap-2"><Checkbox checked={settings.enabled && !removeTemplate} disabled={readOnly || save.isPending || removeTemplate}
           onCheckedChange={enabled => setSettings(current => ({ ...current, enabled: enabled === true }))} /> Enable certificates</Label>
-        <Label htmlFor="event-certificate-template">Certificate image (PNG or JPG)</Label>
-        <Input id="event-certificate-template" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" onChange={event => {
-          const next = event.target.files?.[0];
-          if (next && !['image/png', 'image/jpeg'].includes(next.type)) { event.target.value = ''; toast.error('Choose a PNG or JPG image.'); return; }
-          if (next && next.size > 4_000_000) { event.target.value = ''; toast.error('Choose an image smaller than 4 MB.'); return; }
-          setFile(next ?? null);
-        }} />
+        <div className="space-y-2 rounded-md border p-3">
+          <p className="text-sm font-medium">Certificate template</p>
+          <p className="break-all text-sm text-muted-foreground">
+            {file ? file.name : removeTemplate ? 'Saving will remove the template and turn off certificates.' : config.template ? 'Saved template' : 'No template uploaded'}
+          </p>
+          {!readOnly && <p className="text-xs text-muted-foreground">Single-page PDF, PNG, or JPG. Up to 4 MB.</p>}
+          <div className="flex flex-wrap gap-2">
+            {!readOnly && <Button type="button" size="sm" variant="outline" onClick={() => fileInput.current?.click()}>
+              {source ? 'Replace file' : 'Upload file'}
+            </Button>}
+            {file && <Button type="button" size="sm" variant="ghost" onClick={() => setFile(null)}>Discard new file</Button>}
+            {!file && config.template && !removeTemplate && <>
+              <Button type="button" size="sm" variant="outline" onClick={showSavedTemplate}>Download</Button>
+              {!readOnly && <Button type="button" size="sm" variant="ghost" className="text-destructive"
+                onClick={() => setRemoveTemplate(true)}>Remove</Button>}
+            </>}
+            {removeTemplate && <Button type="button" size="sm" variant="ghost" onClick={() => setRemoveTemplate(false)}>Undo removal</Button>}
+          </div>
+          <input ref={fileInput} aria-label="Select certificate template" type="file" className="hidden"
+            accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg" onChange={event => {
+              const next = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (!next) return;
+              if (!/\.(pdf|png|jpe?g)$/i.test(next.name)) { toast.error('Choose a PDF, PNG, or JPG file.'); return; }
+              if (next.size > 4_000_000) { toast.error('The template must be 4 MB or smaller.'); return; }
+              setPreviewedFile(null);
+              setFile(next);
+              setRemoveTemplate(false);
+            }} />
+        </div>
         {days > 1 && <div className="space-y-1">
           <Label htmlFor="certificate-eligibility">Eligibility</Label>
           <Select value={settings.eligibility} disabled={readOnly || save.isPending} onValueChange={(eligibility: CertificateSettings['eligibility']) => setSettings(value => ({ ...value, eligibility }))}>
@@ -103,7 +135,10 @@ function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string;
     </div>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="text-sm text-muted-foreground">{readOnly ? 'Certificates for this event have been finalized.' : 'ICIMS issues certificates automatically after the event closes and emails attendees with an email address.'}</p>
-      {!readOnly && <Button onClick={() => save.mutate()} disabled={save.isPending || (settings.enabled && (!source || !settings.nameField || !settings.daysField))}>{save.isPending ? 'Saving…' : 'Save settings'}</Button>}
+      {!readOnly && <Button onClick={() => save.mutate()} disabled={save.isPending || Boolean(file && file !== previewedFile)
+        || (!removeTemplate && settings.enabled && (!source || !settings.nameField || !settings.daysField))}>
+        {save.isPending ? 'Saving…' : 'Save settings'}
+      </Button>}
     </div>
   </div>;
 }

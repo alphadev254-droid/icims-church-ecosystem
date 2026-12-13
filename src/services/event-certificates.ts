@@ -15,9 +15,9 @@ export const eventCertificates = {
   async getConfig(eventId: string): Promise<CertificateConfig> {
     return (await apiClient.get(`/events/${eventId}/certificate-config`)).data.data;
   },
-  async saveConfig(eventId: string, settings: CertificateSettings, template: File | null) {
+  async saveConfig(eventId: string, settings: CertificateSettings, template: File | null, removeTemplate = false) {
     const form = new FormData();
-    form.set('settings', JSON.stringify(settings));
+    form.set('settings', JSON.stringify({ ...settings, ...(removeTemplate ? { removeTemplate: true } : {}) }));
     if (template) form.set('template', template);
     await apiClient.put(`/events/${eventId}/certificate-config`, form, { headers: { 'Content-Type': 'multipart/form-data' } });
   },
@@ -37,10 +37,19 @@ export const eventCertificates = {
 
 export async function downloadCertificate(path: string) {
   const response = await apiClient.get<Blob>(path, { responseType: 'blob' });
-  const url = URL.createObjectURL(response.data);
+  downloadPdf(response.data, 'participation-certificate.pdf');
+}
+
+export function downloadCertificateTemplate(template: string) {
+  const bytes = Uint8Array.from(atob(template), char => char.charCodeAt(0));
+  downloadPdf(new Blob([bytes], { type: 'application/pdf' }), 'certificate-template.pdf');
+}
+
+function downloadPdf(pdf: Blob, filename: string) {
+  const url = URL.createObjectURL(pdf);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'participation-certificate.pdf';
+  link.download = filename;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
