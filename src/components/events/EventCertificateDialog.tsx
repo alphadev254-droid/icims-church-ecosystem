@@ -14,8 +14,8 @@ import { CertificateTemplateCanvas } from './CertificateTemplateCanvas';
 export function EventCertificateDialog({ event, onClose }: { event: { id: string; title: string }; onClose: () => void }) {
   const config = useQuery({ queryKey: ['event-certificate-config', event.id], queryFn: () => eventCertificates.getConfig(event.id) });
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl lg:max-w-5xl">
-      <DialogHeader><DialogTitle>Participation certificates</DialogTitle><DialogDescription>{event.title}</DialogDescription></DialogHeader>
+    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl md:flex md:flex-col md:overflow-hidden lg:max-w-5xl">
+      <DialogHeader className="shrink-0"><DialogTitle>Participation certificates</DialogTitle><DialogDescription>{event.title}</DialogDescription></DialogHeader>
       {config.data ? <CertificateSettingsForm key={event.id} eventId={event.id} config={config.data} onSave={onClose} />
         : config.isError ? <Button variant="outline" onClick={() => void config.refetch()}>Retry loading settings</Button>
         : <p role="status">Loading certificate settings…</p>}
@@ -71,13 +71,15 @@ function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string;
     catch { toast.error('Could not download the saved template.'); }
   }
 
-  return <div className="space-y-4">
-    <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_240px]">
-      <div className="space-y-2">
+  return <div className="flex flex-col gap-4 md:min-h-0">
+    <div className="grid gap-4 md:min-h-0 md:grid-cols-[minmax(0,1fr)_240px] md:grid-rows-[minmax(0,1fr)]">
+      <div className="min-h-0 md:overflow-y-auto">
         {source ? <CertificateTemplateCanvas source={source} fields={settings} active={active} days={days}
           readOnly={readOnly || save.isPending} onPosition={setPosition} onResize={resizeField} onFileReady={setPreviewedFile} />
           : <div className="rounded border border-dashed p-8 text-center text-sm text-muted-foreground">Upload a PDF, PNG, or JPG to preview the certificate and place its fields.</div>}
       </div>
+      <div role="region" aria-label="Certificate settings" tabIndex={0}
+        className="min-h-0 min-w-0 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:overflow-y-auto md:overscroll-contain md:[scrollbar-width:none] md:[&::-webkit-scrollbar]:hidden">
       <fieldset disabled={readOnly || save.isPending} className="min-w-0 space-y-3">
         <Label className="flex items-center gap-2"><Checkbox checked={settings.enabled && !removeTemplate} disabled={readOnly || save.isPending || removeTemplate}
           onCheckedChange={enabled => setSettings(current => ({ ...current, enabled: enabled === true }))} /> Enable certificates</Label>
@@ -160,8 +162,9 @@ function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string;
           </div>}
         </div>}
       </fieldset>
+      </div>
     </div>
-    <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
       <p className="text-sm text-muted-foreground">{readOnly ? 'Certificates for this event have been finalized.' : 'ICIMS issues certificates automatically after the event closes and emails attendees with an email address.'}</p>
       {!readOnly && <Button onClick={() => save.mutate()} disabled={save.isPending || invalidMinimum || Boolean(file && file !== previewedFile)
         || (!removeTemplate && settings.enabled && (!source || !settings.nameField))}>
