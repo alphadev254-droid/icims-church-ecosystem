@@ -45,11 +45,12 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
 
   const markAttendanceMutation = useMutation({
     mutationFn: ({ ticketId, attended }: { ticketId: string; attended: boolean }) =>
-      eventsService.markAttendance(ticketId, attended),
+      eventsService.markAttendance(ticketId, attended, eventCertificates.day),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['event-tickets', selectedEventId] });
       qc.invalidateQueries({ queryKey: ['attendance'] });
       qc.invalidateQueries({ queryKey: ['attendance-detail'] });
+      qc.invalidateQueries({ queryKey: ['event-attendance-days', selectedEventId] });
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Failed to update attendance');
@@ -142,7 +143,7 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
               else openScanner.mutate(selectedEvent);
             }}>
               <QrCode className="mr-2 h-4 w-4" />
-              {scannerVisible ? 'Hide scanner' : openScanner.isPending ? 'Opening check-in…' : 'Open QR check-in'}
+              {scannerVisible ? 'Hide QR scanner' : openScanner.isPending ? 'Opening scanner…' : 'Scan ticket QR'}
             </Button>
             {scanner && (
               <Button variant="outline" onClick={() => navigate(`/dashboard/attendance/${scanner.attendanceId}`)}>
@@ -185,7 +186,7 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
                   <Table className="min-w-[500px]">
                     <TableHeader>
                       <TableRow>
-                        <TableHead className="w-12 text-xs sm:text-sm">Attended</TableHead>
+                        <TableHead className="w-12 text-xs sm:text-sm">Checked in</TableHead>
                         <TableHead className="text-xs sm:text-sm">Name</TableHead>
                         <TableHead className="text-xs sm:text-sm">Contact</TableHead>
                         <TableHead className="text-xs sm:text-sm">Ticket #</TableHead>
@@ -254,7 +255,7 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
                       disabled={!canCreateAttendance || createAttendanceMutation.isPending || markAttendanceMutation.isPending || openScanner.isPending}
                       className="w-full h-8 text-xs sm:h-10 sm:text-sm"
                     >
-                      {createAttendanceMutation.isPending ? 'Saving...' : 'Save Attendance Record'}
+                      {createAttendanceMutation.isPending ? 'Saving...' : 'Save attendance summary'}
                     </Button>
                   </div>
                 )}

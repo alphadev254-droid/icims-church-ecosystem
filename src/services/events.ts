@@ -190,8 +190,8 @@ export const eventsService = {
     const { data } = await apiClient.get(`/events/${eventId}/unallocated-transactions`);
     return data.data;
   },
-  markAttendance: async (ticketId: string, attended: boolean) => {
-    const { data } = await apiClient.patch(`/events/tickets/${ticketId}/attendance`, { attended });
+  markAttendance: async (ticketId: string, attended: boolean, day?: string) => {
+    const { data } = await apiClient.patch(`/events/tickets/${ticketId}/attendance`, { attended, day });
     return data.data;
   },
   downloadTicket: async (ticketId: string, ticketNumber: string) => {

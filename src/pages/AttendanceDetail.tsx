@@ -514,6 +514,8 @@ export default function AttendanceDetailPage() {
         <AddAttendeesDialog
           record={record}
           open={addOpen}
+          eventDays={eventCertificates.availableDays}
+          initialEventDay={eventCertificates.day}
           onClose={() => setAddOpen(false)}
         />
       )}

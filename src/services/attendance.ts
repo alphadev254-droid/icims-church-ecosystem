@@ -55,6 +55,7 @@ export interface AttendanceParticipant {
   id: string;
   attendanceId: string;
   alreadyCheckedIn?: boolean;
+  eventDay?: { day: string; status: 'recorded' | 'already_present' | 'marked_absent' };
   userId?: string | null;
   guestName?: string | null;
   guestEmail?: string | null;
@@ -234,11 +235,11 @@ export const attendanceService = {
   },
   scanMemberQr: async (id: string, token: string): Promise<AttendanceParticipant> => {
     const { data } = await apiClient.post(`/attendance/${id}/scan-member`, { token });
-    return { ...data.data, alreadyCheckedIn: data.alreadyCheckedIn === true };
+    return { ...data.data, alreadyCheckedIn: data.alreadyCheckedIn === true, eventDay: data.eventDay };
   },
   scanTicket: async (id: string, ticket: string): Promise<AttendanceParticipant> => {
     const { data } = await apiClient.post(`/attendance/${id}/scan-ticket`, { ticket });
-    return { ...data.data, alreadyCheckedIn: data.alreadyCheckedIn === true };
+    return { ...data.data, alreadyCheckedIn: data.alreadyCheckedIn === true, eventDay: data.eventDay };
   },
   scanVisitor: async (id: string, dto: { guestName: string; guestEmail?: string; guestPhone?: string; guestGender?: string; guestAgeBracket?: string; guestResidentialArea?: string; guestHowHeard?: string; guestNotes?: string; guestFirstTime?: boolean; invitedBy?: string; invitedByUserId?: string; isNewConvert?: boolean }): Promise<AttendanceParticipant> => {
     const { data } = await apiClient.post(`/attendance/${id}/scan-visitor`, dto);
@@ -248,11 +249,11 @@ export const attendanceService = {
     const { data } = await apiClient.get(`/attendance/${id}/member-search`, { params });
     return { data: data.data, pagination: data.pagination };
   },
-  addManualMembers: async (id: string, userIds: string[]): Promise<{ data: AttendanceParticipant[]; created: number; skipped: number }> => {
-    const { data } = await apiClient.post(`/attendance/${id}/manual-members`, { userIds });
+  addManualMembers: async (id: string, userIds: string[], day?: string): Promise<{ data: AttendanceParticipant[]; created: number; marked?: number; skipped: number }> => {
+    const { data } = await apiClient.post(`/attendance/${id}/manual-members`, { userIds, day });
     return { data: data.data, created: data.created ?? data.data.length, skipped: data.skipped ?? 0 };
   },
-  addManualVisitor: async (id: string, dto: { guestName: string; guestEmail?: string; guestPhone?: string; guestGender?: string; guestAgeBracket?: string; guestResidentialArea?: string; guestHowHeard?: string; guestNotes?: string; guestFirstTime?: boolean; invitedBy?: string; invitedByUserId?: string; isNewConvert?: boolean }): Promise<AttendanceParticipant> => {
+  addManualVisitor: async (id: string, dto: { day?: string; guestName: string; guestEmail?: string; guestPhone?: string; guestGender?: string; guestAgeBracket?: string; guestResidentialArea?: string; guestHowHeard?: string; guestNotes?: string; guestFirstTime?: boolean; invitedBy?: string; invitedByUserId?: string; isNewConvert?: boolean }): Promise<AttendanceParticipant> => {
     const { data } = await apiClient.post(`/attendance/${id}/manual-visitor`, dto);
     return data.data;
   },

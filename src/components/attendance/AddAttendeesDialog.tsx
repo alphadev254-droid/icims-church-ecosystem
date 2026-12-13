@@ -43,11 +43,15 @@ export function AddAttendeesDialog({
   record,
   open,
   initialTab = 'members',
+  eventDays = [],
+  initialEventDay,
   onClose,
 }: {
   record: AttendanceRecord;
   open: boolean;
   initialTab?: 'members' | 'guest';
+  eventDays?: string[];
+  initialEventDay?: string;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
@@ -61,9 +65,13 @@ export function AddAttendeesDialog({
   const [inviterQuery, setInviterQuery] = useState('');
   const [debouncedInviterQuery, setDebouncedInviterQuery] = useState('');
   const [inviterOpen, setInviterOpen] = useState(false);
+  const [selectedEventDay, setSelectedEventDay] = useState('');
+  const eventDay = eventDays.includes(selectedEventDay) ? selectedEventDay
+    : initialEventDay && eventDays.includes(initialEventDay) ? initialEventDay : eventDays.at(-1);
 
   useEffect(() => {
     setTab(initialTab);
+    setSelectedEventDay('');
   }, [initialTab, open]);
 
   useEffect(() => {
@@ -95,21 +103,24 @@ export function AddAttendeesDialog({
     qc.invalidateQueries({ queryKey: ['attendance'] });
     qc.invalidateQueries({ queryKey: ['attendance-detail', record.id] });
     qc.invalidateQueries({ queryKey: ['attendance-participants', record.id] });
+    if (record.eventId) qc.invalidateQueries({ queryKey: ['event-attendance-days', record.eventId] });
   };
 
   const addMembers = useMutation({
-    mutationFn: () => attendanceService.addManualMembers(record.id, Array.from(selectedIds)),
+    mutationFn: () => attendanceService.addManualMembers(record.id, Array.from(selectedIds), eventDay),
     onSuccess: (response) => {
       refreshAttendance();
       setSelectedIds(new Set());
       membersQuery.refetch();
-      toast.success(`${response.created} member${response.created === 1 ? '' : 's'} marked present${response.skipped ? `, ${response.skipped} skipped` : ''}`);
+      const marked = response.marked ?? response.created;
+      toast.success(`${marked} member${marked === 1 ? '' : 's'} marked present${response.skipped ? `, ${response.skipped} skipped` : ''}`);
     },
     onError: (err: any) => toast.error(err.response?.data?.message || 'Failed to add members'),
   });
 
   const addGuest = useMutation({
     mutationFn: () => attendanceService.addManualVisitor(record.id, {
+      day: eventDay,
       guestName: visitorForm.guestName.trim(),
       guestEmail: visitorForm.guestEmail.trim() || undefined,
       guestPhone: visitorForm.guestPhone.trim() || undefined,
@@ -154,8 +165,19 @@ export function AddAttendeesDialog({
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
       <DialogContent className="max-h-[92vh] max-w-4xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="font-heading">Add Attendance</DialogTitle>
+          <DialogTitle className="font-heading">Check in manually</DialogTitle>
         </DialogHeader>
+        {eventDays.length > 1 && <div className="max-w-xs space-y-1">
+          <Label htmlFor="manual-attendance-day">Day to mark present</Label>
+          <Select value={eventDay} onValueChange={setSelectedEventDay}>
+            <SelectTrigger id="manual-attendance-day"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {eventDays.map(day => <SelectItem key={day} value={day}>
+                {new Date(day).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}
+              </SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>}
 
         <Tabs value={tab} onValueChange={(value) => setTab(value as 'members' | 'guest')}>
           <TabsList className="grid w-full grid-cols-2">
@@ -208,7 +230,7 @@ export function AddAttendeesDialog({
                       >
                         <Checkbox
                           checked={selectedIds.has(member.id)}
-                          disabled={member.alreadyCheckedIn}
+                          disabled={member.alreadyCheckedIn && eventDays.length < 2}
                           onCheckedChange={checked => toggleMember(member.id, checked === true)}
                           className="mt-1 sm:mt-0"
                         />
@@ -221,7 +243,7 @@ export function AddAttendeesDialog({
                         </div>
                         <p className="hidden truncate text-xs text-muted-foreground sm:block">{member.email || '-'}</p>
                         <p className="hidden truncate text-xs text-muted-foreground sm:block">{member.phone || '-'}</p>
-                        {member.alreadyCheckedIn && <Badge variant="outline" className="w-fit">Present</Badge>}
+                        {member.alreadyCheckedIn && <Badge variant="outline" className="w-fit">{eventDays.length > 1 ? 'On roster' : 'Present'}</Badge>}
                       </label>
                     );
                   })

@@ -19,6 +19,16 @@ import { toast } from 'sonner';
 
 type ScannerStatus = 'idle' | 'starting' | 'scanning' | 'unsupported' | 'error';
 
+function checkInResult(participant: AttendanceParticipant) {
+  if (!participant.eventDay) return participant.alreadyCheckedIn ? 'Already checked in' : 'Checked in';
+  const day = new Date(participant.eventDay.day).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+  switch (participant.eventDay.status) {
+    case 'already_present': return `Already present on ${day}`;
+    case 'marked_absent': return `Marked absent by staff on ${day}. Review daily attendance to change it.`;
+    case 'recorded': return `Marked present on ${day}`;
+  }
+}
+
 export default function AttendanceScanner() {
   const { id = '' } = useParams();
   return <AttendanceScannerPanel id={id} />;
@@ -103,7 +113,9 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
       setRecent(participant);
       const user = participant.user;
       const name = user ? `${user.firstName} ${user.lastName}` : participant.guestName || 'Attendee';
-      toast.success(`${name} ${participant.alreadyCheckedIn ? 'was already checked in' : 'checked in'}`);
+      const message = `${name} · ${checkInResult(participant)}`;
+      if (participant.eventDay?.status === 'marked_absent') toast.warning(message);
+      else toast.success(message);
       qc.invalidateQueries({ queryKey: ['attendance'] });
       qc.invalidateQueries({ queryKey: ['attendance-detail', id] });
       qc.invalidateQueries({ queryKey: ['attendance-participants', id] });
@@ -149,6 +161,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
       qc.invalidateQueries({ queryKey: ['attendance'] });
       qc.invalidateQueries({ queryKey: ['attendance-detail', id] });
       qc.invalidateQueries({ queryKey: ['attendance-participants', id] });
+      if (record?.eventId) qc.invalidateQueries({ queryKey: ['event-attendance-days', record.eventId] });
     },
     onError: (err: any) => toast.error(err.response?.data?.message || 'Failed to check in selected members'),
     onSettled: () => { scanBusyRef.current = false; },
@@ -263,13 +276,17 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
       {canScanTickets && (
         <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted p-1">
           <Button type="button" variant={scanMode === 'ticket' ? 'default' : 'ghost'} onClick={() => { if (scanMode !== 'ticket') { stopCamera(); setScanMode('ticket'); } }}>
-            Ticket QR
+            Scan a ticket
           </Button>
           <Button type="button" variant={scanMode === 'member' ? 'default' : 'ghost'} onClick={() => { if (scanMode !== 'member') { stopCamera(); setScanMode('member'); } }}>
-            Member QR
+            Scan a member ID
           </Button>
         </div>
       )}
+
+      {(ticketEventId || record?.eventId) && <p className="text-sm text-muted-foreground">
+        QR check-in records today’s attendance in the event’s time zone. To correct another day, use manual check-in or the daily attendance controls.
+      </p>}
 
       {record && !scannerSessionActive && (
         <Alert>
@@ -321,14 +338,16 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
       {recent && (
         <Card aria-live="polite">
           <CardContent className="flex items-start gap-3 p-4">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+            {recent.eventDay?.status === 'marked_absent'
+              ? <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+              : <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />}
             <div className="min-w-0 space-y-1 text-sm">
-              <p className="font-semibold">{recentName} · {recent.alreadyCheckedIn ? 'Already checked in' : 'Checked in'}</p>
+              <p className="font-semibold">{recentName} · {checkInResult(recent)}</p>
               {recentTicket && <p>{recentTicket.categoryName || 'Standard'} · <span className="font-mono">{recentTicket.ticketNumber}</span></p>}
               {recentTicket?.attendeeAffiliation && <p>{formatTicketAffiliation(recentTicket)}</p>}
               {recentChurch && <p className="text-muted-foreground">{recentTicket ? 'Issuing church' : 'Church'} · {recentChurch}</p>}
               {(recentEmail || recentPhone) && <p className="break-words text-muted-foreground">{[recentEmail, recentPhone].filter(Boolean).join(' · ')}</p>}
-              {recent.checkedInAt && <p className="text-xs text-muted-foreground">{new Date(recent.checkedInAt).toLocaleString()}</p>}
+              {!recent.eventDay && recent.checkedInAt && <p className="text-xs text-muted-foreground">{new Date(recent.checkedInAt).toLocaleString()}</p>}
             </div>
           </CardContent>
         </Card>

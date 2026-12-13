@@ -31,19 +31,22 @@ export function useEventParticipantCertificates(eventId?: string | null) {
   });
   const days = daysQuery.data?.days ?? [];
   const today = daysQuery.data?.today ?? '';
-  const day = days.includes(selectedDay) ? selectedDay : days.includes(today) ? today : days[0];
+  const availableDays = days.filter(value => value <= today);
+  const day = days.includes(selectedDay) ? selectedDay : availableDays.at(-1);
   const certificateIds = useMemo(() => new Map(certificates.data?.map(item => [item.attendeeKey, item.id])), [certificates.data]);
   const checkIns = useMemo(() => new Set(daysQuery.data?.checkIns.filter(item => item.day === day).map(item => item.attendeeKey)), [daysQuery.data, day]);
   const markDay = useMutation({
-    mutationFn: ({ target, present }: { target: Target; present: boolean }) =>
-      eventCertificates.saveDay(eventId!, { participantId: target.participantId, ticketId: target.ticketId }, day, present),
+    mutationFn: ({ target, present }: { target: Target; present: boolean }) => {
+      if (!eventId || !day) throw new Error('Select an event day.');
+      return eventCertificates.saveDay(eventId, { participantId: target.participantId, ticketId: target.ticketId }, day, present);
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['event-attendance-days', eventId] }),
     onError: error => toast.error(apiErrorMessage(error, 'Could not update daily attendance')),
   });
   const issueAt = daysQuery.data?.certificateIssueAt;
   const dayPicker = (days.length > 1 || issueAt) && <div className="max-w-sm space-y-2">
     {days.length > 1 && <div className="space-y-1">
-    <Label>Event day</Label>
+    <Label>Review attendance by day</Label>
     <Select value={day} onValueChange={setSelectedDay}>
       <SelectTrigger aria-label="Event day"><SelectValue /></SelectTrigger>
       <SelectContent>{days.map(value => <SelectItem key={value} value={value}>{new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}</SelectItem>)}</SelectContent>
@@ -61,10 +64,10 @@ export function useEventParticipantCertificates(eventId?: string | null) {
     return <div className="flex flex-wrap items-center gap-2">
       {days.length > 1 && target.present !== false && <label className="flex items-center gap-2 text-xs">
         <Checkbox checked={checkIns.has(target.key)} disabled={!canEdit || !day || day > today || !!daysQuery.data?.finalizedAt || markDay.isPending}
-          onCheckedChange={checked => markDay.mutate({ target, present: checked === true })} /> Present on selected day
+          onCheckedChange={checked => markDay.mutate({ target, present: checked === true })} /> Present that day
       </label>}
       {id && <CertificateDownloadButton path={`/events/${eventId}/certificates/${id}`} />}
     </div>;
   }
-  return { dayPicker, attendeeActions };
+  return { dayPicker, attendeeActions, day, availableDays };
 }
