@@ -12,7 +12,7 @@ export default function CertificateDownload() {
       <CardHeader><CardTitle>Certificate of participation</CardTitle></CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-muted-foreground">Download your certificate as a PDF to save or print it.</p>
-        <CertificateDownloadButton path={`/events/certificates/claim/${token}`} />
+        <CertificateDownloadButton key={token} path={`/events/certificates/claim/${token}`} />
       </CardContent>
     </Card>
   </main>;

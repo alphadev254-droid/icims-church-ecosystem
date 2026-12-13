@@ -9,7 +9,13 @@ export type CertificateSettings = {
   daysField: CertificateField | null;
 };
 export type CertificateConfig = CertificateSettings & { template: string | null; eventDays: string[]; finalizedAt: string | null };
-type AttendanceDays = { days: string[]; today: string; finalizedAt?: string | null; checkIns: { attendeeKey: string; day: string }[] };
+type AttendanceDays = {
+  days: string[];
+  today: string;
+  finalizedAt?: string | null;
+  certificateIssueAt?: string | null;
+  checkIns: { attendeeKey: string; day: string }[];
+};
 type IssuedCertificate = { id: string; attendeeKey: string };
 
 export const eventCertificates = {

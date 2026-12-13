@@ -40,12 +40,20 @@ export function useEventParticipantCertificates(eventId?: string | null) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['event-attendance-days', eventId] }),
     onError: error => toast.error(apiErrorMessage(error, 'Could not update daily attendance')),
   });
-  const dayPicker = days.length > 1 && <div className="max-w-xs space-y-1">
+  const issueAt = daysQuery.data?.certificateIssueAt;
+  const dayPicker = (days.length > 1 || issueAt) && <div className="max-w-sm space-y-2">
+    {days.length > 1 && <div className="space-y-1">
     <Label>Event day</Label>
     <Select value={day} onValueChange={setSelectedDay}>
       <SelectTrigger aria-label="Event day"><SelectValue /></SelectTrigger>
       <SelectContent>{days.map(value => <SelectItem key={value} value={value}>{new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}</SelectItem>)}</SelectContent>
     </Select>
+    </div>}
+    {issueAt && <p className="text-xs text-muted-foreground">
+      {new Date(issueAt) > new Date()
+        ? `Certificates will be issued after ${new Date(issueAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}. Review attendance before then.`
+        : 'Certificates are awaiting automatic issuance.'}
+    </p>}
   </div>;
   function attendeeActions(target: Target) {
     const id = certificateIds.get(target.key);

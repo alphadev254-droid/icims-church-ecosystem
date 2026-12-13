@@ -165,7 +165,7 @@ function CertificateSettingsForm({ eventId, config, onSave }: { eventId: string;
       </div>
     </div>
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-      <p className="text-sm text-muted-foreground">{readOnly ? 'Certificates for this event have been finalized.' : 'ICIMS issues certificates automatically after the event closes and emails attendees with an email address.'}</p>
+      <p className="text-sm text-muted-foreground">{readOnly ? 'Certificates for this event have been finalized.' : 'Staff have one hour after the scheduled event end to correct attendance. ICIMS then issues certificates and emails eligible attendees with an email address.'}</p>
       {!readOnly && <Button onClick={() => save.mutate()} disabled={save.isPending || invalidMinimum || Boolean(file && file !== previewedFile)
         || (!removeTemplate && settings.enabled && (!source || !settings.nameField))}>
         {save.isPending ? 'Saving…' : 'Save settings'}

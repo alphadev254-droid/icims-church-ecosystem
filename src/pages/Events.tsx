@@ -1639,7 +1639,12 @@ export default function EventsPage() {
                         <span className="sr-only">Event actions</span>
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-48">
+                    <DropdownMenuContent
+                      align="start"
+                      side="bottom"
+                      collisionPadding={12}
+                      className="w-48 min-w-0 max-w-[var(--radix-dropdown-menu-content-available-width)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto overscroll-contain"
+                    >
                       <DropdownMenuItem className="gap-2" onClick={() => setViewEvent(event)}>
                         <Eye className="h-4 w-4" />
                         View Details
