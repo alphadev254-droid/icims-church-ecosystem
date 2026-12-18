@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Camera, CheckCircle2, Church, Loader2, Lock, QrCode, Search, ShieldAlert, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -30,6 +31,10 @@ export default function PublicAttendanceScanner() {
   const [codeVerified, setCodeVerified] = useState(false);
   const [codeError, setCodeError] = useState('');
   const [recent, setRecent] = useState<any | null>(null);
+  const [scanMode, setScanMode] = useState<'member' | 'ticket'>('member');
+  const [scanRequest, setScanRequest] = useState<{ value: string; mode: 'member' | 'ticket'; preview: boolean } | null>(null);
+  const [scanError, setScanError] = useState('');
+  const pendingDialog = useRef(false);
   const [cameraError, setCameraError] = useState('');
 
   const validation = useQuery({
@@ -40,9 +45,12 @@ export default function PublicAttendanceScanner() {
 
   const attendanceQuery = useQuery({
     queryKey: ['scanner-attendance', token],
-    queryFn: () => sharedAccessService.getScannerAttendance(token),
+    queryFn: () => sharedAccessService.getScannerAttendance(token, accessCode || undefined),
     enabled: !!token && validation.data?.valid === true && (!validation.data?.hasAccessCode || codeVerified),
   });
+  useEffect(() => {
+    if (attendanceQuery.data?.event?.requiresTicket) setScanMode('ticket');
+  }, [attendanceQuery.data?.event?.requiresTicket]);
 
   useEffect(() => {
     if (validation.data?.valid && !validation.data.hasAccessCode) setCodeVerified(true);
@@ -73,31 +81,34 @@ export default function PublicAttendanceScanner() {
   };
 
   const scanMemberQr = useMutation({
-    mutationFn: (value: string) => sharedAccessService.scanMemberByScannerLink(token, value, accessCode || undefined),
+    mutationFn: (request: { value: string; mode: 'member' | 'ticket'; preview: boolean }) => sharedAccessService.scanMemberByScannerLink(token, request.value, accessCode || undefined, request.mode, request.preview),
     onMutate: () => { scanBusyRef.current = true; },
-    onSuccess: (participant: any) => {
+    onSuccess: (participant: any, request) => {
       const attendanceId = attendanceQuery.data?.id;
       if (attendanceId && participant?.attendanceId && participant.attendanceId !== attendanceId) {
-        toast.error('Scanned successfully elsewhere, but not on this attendance record.');
+        setScanError('This attendee belongs to another attendance record.');
         return;
       }
       setRecent(participant);
-      const user = participant.user;
-      toast.success(user ? `${user.firstName} ${user.lastName} checked in` : 'Member checked in');
-      attendanceQuery.refetch();
-      window.setTimeout(() => setRecent(null), 2000);
+      if (!request.preview) { attendanceQuery.refetch(); memberSearch.refetch(); }
     },
-    onError: (err: any) => toast.error(err.response?.data?.message || 'Failed to check in member'),
+    onError: (err: any) => setScanError(err.response?.data?.message || 'Failed to check in attendee'),
     onSettled: () => { scanBusyRef.current = false; },
   });
 
-  const handleDetected = (value: string) => {
+  const handleDetected = (value: string, mode = scanMode, camera = true) => {
     const trimmed = value.trim();
-    if (!trimmed || scanBusyRef.current) return;
+    if (!trimmed || scanBusyRef.current || pendingDialog.current) return;
     const now = Date.now();
-    if (lastScanRef.current?.value === trimmed && now - lastScanRef.current.at < 3000) return;
-    lastScanRef.current = { value: trimmed, at: now };
-    scanMemberQr.mutate(trimmed);
+    if (camera && lastScanRef.current?.value === trimmed) { lastScanRef.current.at = now; return; }
+    if (camera) lastScanRef.current = { value: trimmed, at: now };
+    pendingDialog.current = true;
+    scanBusyRef.current = true;
+    setRecent(null);
+    setScanError('');
+    const request = { value: trimmed, mode, preview: true };
+    setScanRequest(request);
+    scanMemberQr.mutate(request);
   };
   const memberSearch = useQuery({
     queryKey: ['public-scanner-member-search', token, debouncedSearch, accessCode],
@@ -146,7 +157,10 @@ export default function PublicAttendanceScanner() {
           if (videoRef.current.readyState >= 2) {
             const codes = await detector.detect(videoRef.current);
             const value = codes?.[0]?.rawValue;
-            if (value) handleDetected(value);
+            if (!pendingDialog.current) {
+              if (value) handleDetected(value);
+              else if (lastScanRef.current && Date.now() - lastScanRef.current.at > 800) lastScanRef.current = null;
+            }
           }
         } catch {}
         frameRef.current = requestAnimationFrame(tick);
@@ -168,8 +182,18 @@ export default function PublicAttendanceScanner() {
   const church = validation.data?.church;
   const attendance = attendanceQuery.data;
   const recentUser = recent?.user;
-  const recentName = recentUser ? `${recentUser.firstName} ${recentUser.lastName}` : 'Attendee';
-  const recentContact = recentUser?.phone || recentUser?.email || '';
+  const recentName = recentUser ? `${recentUser.firstName} ${recentUser.lastName}` : recent?.guestName || 'Attendee';
+  const recentContact = recentUser?.phone || recentUser?.email || recent?.guestEmail || recent?.guestPhone || '';
+  const ticketed = Boolean(attendance?.event?.requiresTicket);
+  const canConfirm = Boolean(recent && scanRequest?.preview && !scanError && (recent.eventDay ? recent.eventDay.status === 'pending' : !recent.alreadyCheckedIn));
+  function closeResult() {
+    if (scanMemberQr.isPending) return;
+    pendingDialog.current = false;
+    if (lastScanRef.current) lastScanRef.current.at = Date.now();
+    setScanRequest(null);
+    setRecent(null);
+    setScanError('');
+  }
 
   useEffect(() => {
     if (invalid && !invalidToastShownRef.current) {
@@ -216,13 +240,33 @@ export default function PublicAttendanceScanner() {
         </div>
       </div>
 
+      {ticketed && <div className="grid grid-cols-2 gap-2">
+        <Button variant={scanMode === 'ticket' ? 'default' : 'outline'} onClick={() => { stopCamera(); setScanMode('ticket'); }}>Scan ticket QR</Button>
+        <Button variant={scanMode === 'member' ? 'default' : 'outline'} onClick={() => { stopCamera(); setScanMode('member'); }}>Scan member QR</Button>
+      </div>}
+      {attendance?.eventId && <p className="text-sm text-muted-foreground">Check-in records today’s event attendance.</p>}
+      <Dialog open={!!scanRequest} onOpenChange={open => { if (!open) closeResult(); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>{canConfirm ? 'Confirm check-in' : scanError ? 'Check-in unavailable' : 'Attendance result'}</DialogTitle><DialogDescription>Move the QR code away before scanning the next attendee.</DialogDescription></DialogHeader>
+          {scanMemberQr.isPending && <p>Processing…</p>}
+          {scanError && <p role="alert" className="text-destructive">{scanError}</p>}
+          {recent && <div className="space-y-2 rounded-lg border p-4">
+            <p className="font-semibold">{recentName}</p><p className="break-all text-sm">{recentContact}</p>
+            {recent.eventTicket && <p className="break-all text-sm">{recent.eventTicket.ticketNumber}</p>}
+            <p className="text-sm">{recent.eventDay?.status === 'marked_absent' ? 'Marked absent by staff. Ask the organizer to review attendance.' : recent.eventDay?.status === 'already_present' || (!recent.eventDay && recent.alreadyCheckedIn) ? 'Already checked in' : canConfirm ? 'Ready to check in' : 'Checked in successfully'}{recent.eventDay?.day ? ` · ${recent.eventDay.day}` : ''}</p>
+          </div>}
+          <DialogFooter>
+            <Button variant={canConfirm ? 'outline' : 'default'} disabled={scanMemberQr.isPending} onClick={closeResult}>{canConfirm ? 'Cancel' : 'Close'}</Button>
+            {canConfirm && scanRequest && <Button disabled={scanMemberQr.isPending} onClick={() => { const request = { ...scanRequest, preview: false }; setScanRequest(request); scanMemberQr.mutate(request); }}>Check in</Button>}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Card className="overflow-hidden">
         <CardContent className="p-0">
           <div className="relative aspect-[3/4] bg-slate-950 sm:aspect-video">
             <video ref={videoRef} className="h-full w-full object-cover" muted playsInline />
             {status !== 'scanning' && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-white"><QrCode className="h-12 w-12 opacity-80" /><p className="text-sm opacity-80">{status === 'unsupported' ? 'Camera QR scanning is not supported. Use manual input below.' : status === 'error' ? cameraError : 'Open the camera and point it at a member QR.'}</p></div>}
             {status === 'scanning' && <div className="pointer-events-none absolute inset-0 flex items-center justify-center"><div className="h-56 w-56 rounded-2xl border-2 border-white/80 shadow-[0_0_0_999px_rgba(0,0,0,0.25)]" /></div>}
-            {recent && <div className="absolute inset-x-3 top-3 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-emerald-950 shadow-lg"><div className="flex items-start gap-3"><CheckCircle2 className="mt-0.5 h-5 w-5 text-emerald-600" /><div className="min-w-0"><p className="font-semibold">{recentName}</p>{recentContact && <p className="truncate text-sm text-emerald-800">{recentContact}</p>}</div></div></div>}
           </div>
         </CardContent>
       </Card>
@@ -232,7 +276,7 @@ export default function PublicAttendanceScanner() {
       </div>
 
       <Card>
-        <CardHeader className="pb-3"><CardTitle className="text-base">Search Member</CardTitle></CardHeader>
+        <CardHeader className="pb-3"><CardTitle className="text-base">{ticketed ? 'Search registered attendees' : 'Search members'}</CardTitle></CardHeader>
         <CardContent className="space-y-3">
           <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
             <div className="relative min-w-0">
@@ -243,14 +287,14 @@ export default function PublicAttendanceScanner() {
                   setSearchValue(event.target.value);
                   setSelectedIds(new Set());
                 }}
-                placeholder="Name or email"
+                placeholder={ticketed ? 'Name, email, phone or ticket' : 'Name or email'}
                 className="pl-9"
                 autoComplete="off"
               />
             </div>
-            <Button className="min-w-24 px-3 text-xs sm:min-w-32 sm:text-sm" disabled={!selectedIds.size || addSelectedMembers.isPending || scanMemberQr.isPending} onClick={() => addSelectedMembers.mutate()}>
+            {!ticketed && <Button className="min-w-24 px-3 text-xs sm:min-w-32 sm:text-sm" disabled={!selectedIds.size || addSelectedMembers.isPending || scanMemberQr.isPending} onClick={() => addSelectedMembers.mutate()}>
               {addSelectedMembers.isPending ? 'Checking...' : selectedIds.size ? `Check In ${selectedIds.size}` : 'Check In'}
-            </Button>
+            </Button>}
           </div>
           <div className="overflow-hidden rounded-lg border">
             <div className="flex items-center justify-between border-b px-3 py-1.5 text-xs text-muted-foreground">
@@ -270,11 +314,12 @@ export default function PublicAttendanceScanner() {
                 (memberSearch.data?.data ?? []).map((member: any) => {
                   const name = `${member.firstName || ''} ${member.lastName || ''}`.trim() || 'Unnamed member';
                   const checked = selectedIds.has(member.id);
+                  if (ticketed) return <div key={member.id} className="flex items-center justify-between gap-2 border-b p-3"><div className="min-w-0"><p className="font-medium">{name}</p><p className="break-all text-xs text-muted-foreground">{member.email} · {member.ticketNumber}</p></div><Button size="sm" variant="outline" onClick={() => handleDetected(member.ticketNumber, 'ticket', false)}>Select</Button></div>;
                   return (
                     <label key={member.id} className={`grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-b px-3 py-1.5 last:border-b-0 ${member.alreadyCheckedIn ? 'bg-muted/40 text-muted-foreground' : 'hover:bg-muted/40'}`}>
                       <Checkbox
                         checked={checked}
-                        disabled={member.alreadyCheckedIn}
+                        disabled={member.alreadyCheckedIn && !attendance?.eventId}
                         onCheckedChange={value => setSelectedIds(current => {
                           const next = new Set(current);
                           if (value === true) next.add(member.id);

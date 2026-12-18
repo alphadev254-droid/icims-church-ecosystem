@@ -144,14 +144,14 @@ export const sharedAccessService = {
     return data;
   },
 
-  getScannerAttendance: async (token: string): Promise<any> => {
-    const { data } = await apiClient.get(`/public/shared-access/${token}/scanner-attendance`);
+  getScannerAttendance: async (token: string, accessCode?: string): Promise<any> => {
+    const { data } = await apiClient.get(`/public/shared-access/${token}/scanner-attendance`, { params: { accessCode } });
     return data.data;
   },
 
-  scanMemberByScannerLink: async (token: string, memberQr: string, accessCode?: string): Promise<any> => {
-    const { data } = await apiClient.post(`/public/shared-access/${token}/scan-member`, { memberQr, accessCode });
-    return data.data;
+  scanMemberByScannerLink: async (token: string, memberQr: string, accessCode?: string, mode: 'member' | 'ticket' = 'member', preview = false): Promise<any> => {
+    const { data } = await apiClient.post(`/public/shared-access/${token}/scan-member`, { memberQr, accessCode, mode, preview });
+    return { ...data.data, alreadyCheckedIn: data.alreadyCheckedIn, eventDay: data.eventDay };
   },
   searchMembersByScannerLink: async (token: string, params: { q: string; page?: number; limit?: number; accessCode?: string }): Promise<{ data: any[]; pagination: { page: number; limit: number; total: number; totalPages: number } }> => {
     const { data } = await apiClient.get(`/public/shared-access/${token}/member-search`, { params });

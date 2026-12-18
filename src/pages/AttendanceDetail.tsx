@@ -287,7 +287,7 @@ export default function AttendanceDetailPage() {
         <div className="flex flex-col gap-2 sm:flex-row">
           {canUpdate && (
             <Button variant="outline" onClick={() => setAddOpen(true)} className="gap-2">
-              <UserPlus className="h-4 w-4" /> Add Manual
+              <UserPlus className="h-4 w-4" /> {record.event?.requiresTicket ? 'Add walk-in attendees' : 'Add attendees'}
             </Button>
           )}
           {canUpdate && (

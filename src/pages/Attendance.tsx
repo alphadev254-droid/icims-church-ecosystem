@@ -16,8 +16,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
@@ -42,6 +42,7 @@ const HISTORY_PAGE_SIZE = 25;
 export default function AttendancePage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [startQrOpen, setStartQrOpen] = useState(false);
+  const [startMethodOpen, setStartMethodOpen] = useState(false);
   const [historyPage, setHistoryPage] = useState(1);
   const [rosterEvent, setRosterEvent] = useState<TicketAttendanceEvent | null>(null);
   const [selectedServiceId, setSelectedServiceId] = useState('');
@@ -208,9 +209,9 @@ export default function AttendancePage() {
       setDialogOpen(false);
       if (request.eventId) {
         const event = startEvents.find(option => option.id === request.eventId);
-        if (event?.requiresTicket && canViewRoster) setRosterEvent(event);
-        else if (canUpdate) setAddAttendeesRecord(record);
-      }
+        if (event?.requiresTicket && canViewRoster) setRosterEvent({ ...event, attendanceId: record.id });
+        else navigate(`/dashboard/attendance/${record.id}`);
+      } else if (canUpdate) setAddAttendeesRecord(record);
     },
     onError: (err: any) => toast.error(err.response?.data?.message || 'Failed to record attendance'),
   });
@@ -222,7 +223,8 @@ export default function AttendancePage() {
       qc.invalidateQueries({ queryKey: ['attendance'] });
       qc.invalidateQueries({ queryKey: ['services'] });
       setStartQrOpen(false);
-      setQrRecord(record);
+      if (record.eventId && canUpdate) navigate(`/dashboard/attendance/${record.id}/scan`);
+      else setQrRecord(record);
     },
     onError: (err: any) => toast.error(err.response?.data?.message || 'Failed to start QR attendance'),
   });
@@ -445,21 +447,32 @@ export default function AttendancePage() {
           />
           {canStartAttendance && (
             <Button
-              variant="outline"
-              className="min-w-[calc(50%-0.25rem)] flex-1 gap-1.5 text-xs sm:min-w-0 sm:flex-none sm:gap-2 sm:text-sm"
-              onClick={() => openAttendanceStart('qr')}
+              className="w-full gap-2 bg-accent text-accent-foreground hover:bg-accent/90 sm:w-auto"
+              onClick={() => setStartMethodOpen(true)}
             >
-              <QrCode className="h-4 w-4" /> <span className="hidden sm:inline">Start QR Attendance</span><span className="sm:hidden">Start QR</span>
+              <Plus className="h-4 w-4" /> Start {activityLabel.toLowerCase()} attendance
             </Button>
           )}
-          {canStartAttendance && (
-            <Button
-              className="min-w-[calc(50%-0.25rem)] flex-1 gap-1.5 bg-accent text-xs text-accent-foreground hover:bg-accent/90 sm:min-w-0 sm:flex-none sm:gap-2 sm:text-sm"
-              onClick={() => openAttendanceStart('manual')}
-            >
-              <Plus className="h-4 w-4" /> <span className="hidden sm:inline">Start Manual Attendance</span><span className="sm:hidden">Start Manual</span>
-            </Button>
-          )}
+          <Dialog open={startMethodOpen && canStartAttendance} onOpenChange={setStartMethodOpen}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>Start {activityLabel.toLowerCase()} attendance</DialogTitle>
+                <DialogDescription>Choose how you want to record attendance.</DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-3">
+                <Button variant="outline" className="h-auto w-full justify-start gap-3 whitespace-normal px-4 py-4 text-left"
+                  onClick={() => { setStartMethodOpen(false); openAttendanceStart('qr'); }}>
+                  <QrCode className="h-5 w-5 shrink-0" />
+                  <span className="space-y-1"><span className="block font-medium">QR check-in</span><span className="block text-xs font-normal text-muted-foreground">Use a camera to scan QR codes or let attendees check in using the session QR code.</span></span>
+                </Button>
+                <Button variant="outline" className="h-auto w-full justify-start gap-3 whitespace-normal px-4 py-4 text-left"
+                  onClick={() => { setStartMethodOpen(false); openAttendanceStart('manual'); }}>
+                  <ClipboardList className="h-5 w-5 shrink-0" />
+                  <span className="space-y-1"><span className="block font-medium">Manual check-in</span><span className="block text-xs font-normal text-muted-foreground">{isEventAttendance ? 'Find registered attendees in the ticket roster or add walk-in attendees.' : 'Search for members and add guests to the attendance record yourself.'}</span></span>
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
         </div>
       </div>
 
@@ -810,28 +823,23 @@ export default function AttendancePage() {
                               Actions
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-44">
-                            {r.event?.requiresTicket && canViewRoster && (
-                              <DropdownMenuItem onClick={() => setRosterEvent({ id: r.event!.id, title: r.event!.title, date: r.date, churchId: r.churchId })}>
-                                <ClipboardList className="mr-2 h-4 w-4" /> Ticket Roster
-                              </DropdownMenuItem>
-                            )}
+                          <DropdownMenuContent align="end" collisionPadding={12} className="w-64 min-w-0 max-w-[var(--radix-dropdown-menu-content-available-width)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto">
                             {isQrAttendance ? (
                               <>
                                 <DropdownMenuItem onClick={() => navigate(`/dashboard/attendance/${r.id}`)}>
                                   <CalendarClock className="mr-2 h-4 w-4" />
-                                  View
+                                  View attendance details
                                 </DropdownMenuItem>
                                 {canUpdate && (
                                   <DropdownMenuItem onClick={() => navigate(`/dashboard/attendance/${r.id}/scan`)}>
                                     <Camera className="mr-2 h-4 w-4" />
-                                    Scan QR
+                                    Scan attendee QR
                                   </DropdownMenuItem>
                                 )}
                                 {canUpdate && (
                                   <DropdownMenuItem onClick={() => setQrRecord(r)}>
                                     <QrCode className="mr-2 h-4 w-4" />
-                                    QR Controls
+                                    Manage QR check-in
                                   </DropdownMenuItem>
                                 )}
                                 {canUpdate && (
@@ -848,25 +856,28 @@ export default function AttendancePage() {
                                     }}
                                   >
                                     <Link2 className="mr-2 h-4 w-4" />
-                                    Link
+                                    Share scanner link
                                   </DropdownMenuItem>
                                 )}
                                 {canUpdate && (
                                   <DropdownMenuItem onClick={() => setAddAttendeesRecord(r)}>
                                     <UserPlus className="mr-2 h-4 w-4" />
-                                    Add Attendees
+                                    {r.event?.requiresTicket ? 'Add walk-in attendees' : 'Add attendees manually'}
                                   </DropdownMenuItem>
                                 )}
                               </>
                             ) : (
                               <>
-                                <DropdownMenuItem onClick={() => setViewRecord(r)}>
+                                <DropdownMenuItem onClick={() => navigate(`/dashboard/attendance/${r.id}`)}>
                                   <Eye className="mr-2 h-4 w-4" />
-                                  View
+                                  View attendance details
                                 </DropdownMenuItem>
-                                {r.eventId && canUpdate && (
+                                <DropdownMenuItem onClick={() => setViewRecord(r)}>
+                                  <ClipboardList className="mr-2 h-4 w-4" /> View attendance summary
+                                </DropdownMenuItem>
+                                {canUpdate && (
                                   <DropdownMenuItem onClick={() => setAddAttendeesRecord(r)}>
-                                    <UserPlus className="mr-2 h-4 w-4" /> Add Attendees
+                                    <UserPlus className="mr-2 h-4 w-4 shrink-0" /> {r.event?.requiresTicket ? 'Add walk-in attendees' : 'Add attendees manually'}
                                   </DropdownMenuItem>
                                 )}
                                 {canUpdate && (
@@ -883,15 +894,16 @@ export default function AttendancePage() {
                                     }}
                                   >
                                     <Link2 className="mr-2 h-4 w-4" />
-                                    Link
+                                    Share manual entry link
                                   </DropdownMenuItem>
                                 )}
                               </>
                             )}
+                            {(canUpdate || canDelete) && <DropdownMenuSeparator />}
                             {canUpdate && (
                               <DropdownMenuItem onClick={() => setEditRecord(r)}>
                                 <Pencil className="mr-2 h-4 w-4" />
-                                Edit
+                                Edit attendance summary
                               </DropdownMenuItem>
                             )}
                             {canDelete && (
@@ -900,7 +912,7 @@ export default function AttendancePage() {
                                 className="text-destructive focus:text-destructive"
                               >
                                 <Trash2 className="mr-2 h-4 w-4" />
-                                Delete
+                                Delete attendance record
                               </DropdownMenuItem>
                             )}
                           </DropdownMenuContent>
@@ -948,13 +960,14 @@ export default function AttendancePage() {
           setDialogOpen(open);
         }}
       >
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-lg max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="font-heading">Start Manual {activityLabel} Attendance</DialogTitle>
+            <DialogTitle className="font-heading">Manual {activityLabel.toLowerCase()} check-in</DialogTitle>
+            <DialogDescription>Select the {activityLabel.toLowerCase()} you want to record attendance for.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              Create an empty attendance record. You can add attendees or generate the attendance link from the row actions.
+              {isEventAttendance ? 'For ticketed events, use the ticket roster to check in registered attendees. Open attendance details to add walk-ins.' : canUpdate ? 'The attendee list opens after you start. You can then mark people present.' : 'Start the attendance record. Staff with attendance editing permission can then add attendees.'}
             </p>
             {renderAttendanceTarget('manual', createAttendanceMutation.isPending)}
             {isEventAttendance && <div className="space-y-1.5">
@@ -963,7 +976,7 @@ export default function AttendancePage() {
             </div>}
             {selectedService && !isEventAttendance && <p className="text-sm text-muted-foreground">{selectedService.church?.name} · {new Date(selectedService.startsAt).toLocaleString()}</p>}
             <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)} disabled={createAttendanceMutation.isPending}>Cancel</Button>
+              <Button type="button" variant="outline" onClick={() => { setDialogOpen(false); setStartMethodOpen(true); }} disabled={createAttendanceMutation.isPending}>Back</Button>
               <Button
                 disabled={createAttendanceMutation.isPending || !targetReady}
                 onClick={() => {
@@ -978,7 +991,7 @@ export default function AttendancePage() {
                   });
                 }}
               >
-                {createAttendanceMutation.isPending ? 'Starting...' : 'Start Manual Attendance'}
+                {createAttendanceMutation.isPending ? 'Starting...' : 'Start manual check-in'}
               </Button>
             </div>
           </div>
@@ -991,13 +1004,14 @@ export default function AttendancePage() {
           setStartQrOpen(open);
         }}
       >
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-lg max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="font-heading">Start QR {activityLabel} Attendance</DialogTitle>
+            <DialogTitle className="font-heading">QR {activityLabel.toLowerCase()} check-in</DialogTitle>
+            <DialogDescription>Select the {activityLabel.toLowerCase()} and confirm the QR check-in settings.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              Create an attendance record starting at 0 and activate QR check-in immediately.
+              {isEventAttendance && canUpdate ? 'The event scanner opens after you start. Scan a ticket or member QR code, then confirm the attendee.' : 'The QR controls open after you start, so you can display the check-in code or open the scanner.'}
             </p>
             {renderAttendanceTarget('qr', startQrMutation.isPending)}
             <div className="grid gap-4 sm:grid-cols-2">
@@ -1006,12 +1020,12 @@ export default function AttendancePage() {
                 <DateTimePicker value={startQrDate} onChange={setStartQrDate} disabled={startQrMutation.isPending} placeholder="Pick attendance date and time" />
               </div> : <p className="self-end text-sm text-muted-foreground">{selectedService ? `${serviceChurchNames(selectedService) || selectedService.church?.name} · ${new Date(selectedService.startsAt).toLocaleString()}` : 'Select a service'}</p>}
               <div className="space-y-1.5">
-                <Label>Active until</Label>
+                <Label>QR check-in closes at (optional)</Label>
                 <DateTimePicker value={startQrUntil} onChange={setStartQrUntil} disabled={startQrMutation.isPending} placeholder="Pick active until" />
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={() => setStartQrOpen(false)} disabled={startQrMutation.isPending}>Cancel</Button>
+              <Button type="button" variant="outline" onClick={() => { setStartQrOpen(false); setStartMethodOpen(true); }} disabled={startQrMutation.isPending}>Back</Button>
               <Button
                 disabled={startQrMutation.isPending || !targetReady}
                 onClick={() => {
@@ -1032,7 +1046,7 @@ export default function AttendancePage() {
                   });
                 }}
               >
-                {startQrMutation.isPending ? 'Starting...' : 'Start and Open QR'}
+                {startQrMutation.isPending ? 'Starting...' : 'Start QR check-in'}
               </Button>
             </div>
           </div>

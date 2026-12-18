@@ -12,6 +12,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Badge } from '@/components/ui/badge';
 import { Camera, ChevronDown, Copy, Download, FileText, ImageIcon, Loader2, Power, QrCode, RefreshCcw, Square } from 'lucide-react';
 import { toast } from 'sonner';
+import { sharedAccessService } from '@/services/sharedAccess';
+import { Input } from '@/components/ui/input';
 
 function safeFileName(value: string) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'attendance';
@@ -34,6 +36,27 @@ export function AttendanceQrDialog({
   const [localRecord, setLocalRecord] = useState(record);
   const [activeFrom, setActiveFrom] = useState(toDateTimeLocalInputValue(record.qrActiveFrom));
   const [activeUntil, setActiveUntil] = useState(toDateTimeLocalInputValue(record.qrActiveUntil));
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareExpiry, setShareExpiry] = useState(toDateTimeLocalInputValue(record.qrActiveUntil || new Date(Date.now() + 3600000).toISOString()));
+  const [shareCode, setShareCode] = useState('');
+  const [shareLimit, setShareLimit] = useState('');
+  const [scannerUrl, setScannerUrl] = useState('');
+  const shareScanner = useMutation({
+    mutationFn: () => {
+      const expiresAt = dateTimeLocalToIso(shareExpiry);
+      if (!expiresAt || new Date(expiresAt) <= new Date()) throw new Error('Choose a future expiry time.');
+      if (shareCode && !/^\d{4}$/.test(shareCode)) throw new Error('Enter a four-digit access code.');
+      const usageLimit = shareLimit ? Number(shareLimit) : undefined;
+      if (usageLimit !== undefined && (!Number.isSafeInteger(usageLimit) || usageLimit < 1)) throw new Error('Enter a positive usage limit.');
+      return sharedAccessService.generateScannerLink(record.id, { expiresAt, usageLimit, ...(shareCode ? { accessCode: shareCode } : {}) });
+    },
+    onSuccess: link => {
+      setScannerUrl(`${window.location.origin}/attendance/scan/${link.token}`);
+      qc.invalidateQueries({ queryKey: ['my-links'] });
+      toast.success('Scanner link saved');
+    },
+    onError: (error: any) => toast.error(error.response?.data?.message || error.message || 'Could not generate scanner link'),
+  });
 
   const checkInUrl = useMemo(() => (
     localRecord.qrToken ? buildPublicCheckInUrl(localRecord.qrToken, subdomain) : ''
@@ -239,6 +262,7 @@ export function AttendanceQrDialog({
               {canUpdate && (
                 <div className="mt-4 flex flex-wrap gap-2">
                   {onOpenScanner && <Button onClick={onOpenScanner}><Camera className="mr-2 h-4 w-4" /> Open Scanner</Button>}
+                  <Button variant="outline" onClick={() => setShareOpen(value => !value)}>Share scanner link</Button>
                   <Button variant="outline" onClick={() => saveSettings.mutate()} disabled={saveSettings.isPending}>
                     {saveSettings.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     Save Window
@@ -254,6 +278,15 @@ export function AttendanceQrDialog({
                   )}
                 </div>
               )}
+              {canUpdate && shareOpen && <div className="mt-4 space-y-3 rounded-lg border p-4">
+                <h3 className="font-medium">Shared staff scanner</h3>
+                <p className="text-sm text-muted-foreground">Share with the person checking in attendees. The link expires at the selected time.</p>
+                <div className="space-y-1"><Label>Link expires at</Label><DateTimePicker value={shareExpiry} onChange={setShareExpiry} /></div>
+                <div className="space-y-1"><Label htmlFor="scanner-access-code">Access code (optional)</Label><Input id="scanner-access-code" inputMode="numeric" maxLength={4} value={shareCode} onChange={e => setShareCode(e.target.value.replace(/\D/g, ''))} placeholder="Four digits" /></div>
+                <div className="space-y-1"><Label htmlFor="scanner-usage-limit">Check-in limit (optional)</Label><Input id="scanner-usage-limit" type="number" min={1} step={1} value={shareLimit} onChange={e => setShareLimit(e.target.value)} placeholder="Unlimited" /></div>
+                <Button disabled={shareScanner.isPending} onClick={() => shareScanner.mutate()}>{shareScanner.isPending ? 'Saving…' : 'Generate scanner link'}</Button>
+                {scannerUrl && <div className="flex flex-wrap gap-2"><Input readOnly value={scannerUrl} aria-label="Scanner link" /><Button variant="outline" onClick={() => { void navigator.clipboard.writeText(scannerUrl); toast.success('Scanner link copied'); }}><Copy className="mr-2 h-4 w-4" /> Copy link</Button></div>}
+              </div>}
             </div>
           </div>
         </div>

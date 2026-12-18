@@ -20,7 +20,7 @@ import { ExportImportButtons } from '@/components/ExportImportButtons';
 import { toast } from 'sonner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-export type TicketAttendanceEvent = Pick<EventOption, 'id' | 'title' | 'date' | 'churchId'>;
+export type TicketAttendanceEvent = Pick<EventOption, 'id' | 'title' | 'date' | 'churchId'> & { attendanceId?: string };
 
 export function EventTicketAttendance({ event: selectedEvent }: { event: TicketAttendanceEvent }) {
   const navigate = useNavigate();
@@ -142,6 +142,11 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
           </div>
         )}
       </div>
+
+      {selectedEvent.attendanceId && <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">Check in registered attendees using the ticket roster below.</p>
+        <Button variant="outline" onClick={() => navigate(`/dashboard/attendance/${selectedEvent.attendanceId}`)}>View attendance / add walk-ins</Button>
+      </div>}
 
           {canOpenScanner && (
             <div className="flex flex-wrap gap-2">
