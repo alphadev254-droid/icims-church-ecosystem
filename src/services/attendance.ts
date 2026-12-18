@@ -117,6 +117,7 @@ export interface AttendanceMemberSearchResult {
   gender?: string | null;
   dateOfBirth?: string | null;
   alreadyCheckedIn?: boolean;
+  markedAbsentToday?: boolean;
 }
 
 export interface QrCheckInSession {
@@ -213,7 +214,7 @@ export const attendanceService = {
   deleteVisitor: async (id: string, visitorId: string): Promise<void> => {
     await apiClient.delete(`/attendance/${id}/visitors/${visitorId}`);
   },
-  getParticipants: async (id: string, params?: { page?: number; limit?: number; participantType?: 'all' | 'visitors' | 'ministry_member_guests' | 'new_converts' }): Promise<{ data: AttendanceParticipant[]; pagination: { page: number; limit: number; total: number; totalPages: number } }> => {
+  getParticipants: async (id: string, params?: { page?: number; limit?: number; q?: string; participantType?: 'all' | 'visitors' | 'ministry_member_guests' | 'new_converts' }): Promise<{ data: AttendanceParticipant[]; pagination: { page: number; limit: number; total: number; totalPages: number } }> => {
     const { data } = await apiClient.get(`/attendance/${id}/participants`, { params });
     return { data: data.data, pagination: data.pagination };
   },
@@ -245,7 +246,7 @@ export const attendanceService = {
     const { data } = await apiClient.post(`/attendance/${id}/scan-visitor`, dto);
     return data.data;
   },
-  searchMembers: async (id: string, params: { q: string; page?: number; limit?: number }): Promise<{ data: AttendanceMemberSearchResult[]; pagination: { page: number; limit: number; total: number; totalPages: number } }> => {
+  searchMembers: async (id: string, params: { q: string; page?: number; limit?: number; scanner?: boolean }): Promise<{ data: AttendanceMemberSearchResult[]; pagination: { page: number; limit: number; total: number; totalPages: number } }> => {
     const { data } = await apiClient.get(`/attendance/${id}/member-search`, { params });
     return { data: data.data, pagination: data.pagination };
   },

@@ -839,7 +839,7 @@ export default function AttendancePage() {
                                 {canUpdate && (
                                   <DropdownMenuItem onClick={() => setQrRecord(r)}>
                                     <QrCode className="mr-2 h-4 w-4" />
-                                    Manage QR check-in
+                                    Attendee self-check-in QR
                                   </DropdownMenuItem>
                                 )}
                                 {canUpdate && (
@@ -856,7 +856,7 @@ export default function AttendancePage() {
                                     }}
                                   >
                                     <Link2 className="mr-2 h-4 w-4" />
-                                    Share scanner link
+                                    Staff scanner link
                                   </DropdownMenuItem>
                                 )}
                                 {canUpdate && (
@@ -1011,7 +1011,7 @@ export default function AttendancePage() {
           </DialogHeader>
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              {isEventAttendance && canUpdate ? 'The event scanner opens after you start. Scan a ticket or member QR code, then confirm the attendee.' : 'The QR controls open after you start, so you can display the check-in code or open the scanner.'}
+              {isEventAttendance && canUpdate ? 'The event scanner opens after you start. Scan a ticket or member QR code, then confirm the attendee.' : 'The attendee self-check-in QR opens after you start. Display or share the code with attendees.'}
             </p>
             {renderAttendanceTarget('qr', startQrMutation.isPending)}
             <div className="grid gap-4 sm:grid-cols-2">
@@ -1074,10 +1074,6 @@ export default function AttendancePage() {
           record={qrRecord}
           subdomain={user?.subdomain}
           canUpdate={canUpdate}
-          onOpenScanner={qrRecord.eventId && canUpdate ? () => {
-            setQrRecord(null);
-            navigate(`/dashboard/attendance/${qrRecord.id}/scan`);
-          } : undefined}
           onClose={() => setQrRecord(null)}
         />
       )}
@@ -1100,7 +1096,7 @@ export default function AttendancePage() {
       <Dialog open={!!scannerLinkRecord} onOpenChange={open => { if (!open) setScannerLinkRecord(null); }}>
         <DialogContent className="max-w-md max-h-[90svh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="font-heading">{rowLinkMode === 'scanner' ? 'Scanner Link' : 'Attendance Link'}</DialogTitle>
+            <DialogTitle className="font-heading">{rowLinkMode === 'scanner' ? 'Staff scanner link' : 'Manual attendance entry link'}</DialogTitle>
           </DialogHeader>
           {scannerLink ? (
             <div className="space-y-4">

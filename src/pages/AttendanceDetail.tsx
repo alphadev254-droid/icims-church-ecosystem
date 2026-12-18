@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ArrowLeft, Camera, Calendar, QrCode, UserCheck, UserPlus, Users } from 'lucide-react';
 import { AttendanceQrDialog } from '@/components/attendance/AttendanceQrDialog';
+import { StaffScannerLinkDialog } from '@/components/attendance/StaffScannerLinkDialog';
 import { AddAttendeesDialog } from '@/components/attendance/AddAttendeesDialog';
 import { ExportImportButtons } from '@/components/ExportImportButtons';
 import { formatTicketAffiliation } from '@/lib/ticket-affiliation';
@@ -25,6 +26,7 @@ export default function AttendanceDetailPage() {
   const user = useAuthStore(state => state.user);
   const { hasPermission } = useRole();
   const [qrOpen, setQrOpen] = useState(false);
+  const [staffScannerOpen, setStaffScannerOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [genderFilter, setGenderFilter] = useState('all');
@@ -296,8 +298,9 @@ export default function AttendanceDetailPage() {
             </Button>
           )}
           <Button onClick={() => setQrOpen(true)} className="gap-2">
-            <QrCode className="h-4 w-4" /> QR Controls
+            <QrCode className="h-4 w-4" /> Attendee self-check-in QR
           </Button>
+          {canUpdate && <Button variant="outline" onClick={() => setStaffScannerOpen(true)}>Staff scanner link</Button>}
         </div>
       </div>
 
@@ -506,6 +509,7 @@ export default function AttendanceDetailPage() {
         </CardContent>
       </Card>
 
+      {staffScannerOpen && <StaffScannerLinkDialog record={record} onClose={() => setStaffScannerOpen(false)} />}
       {qrOpen && (
         <AttendanceQrDialog
           record={record}

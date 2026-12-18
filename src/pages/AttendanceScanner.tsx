@@ -9,6 +9,7 @@ import { PACKAGE_FEATURES } from '@/lib/package-features';
 import { formatTicketAffiliation } from '@/lib/ticket-affiliation';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -124,6 +125,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
       qc.invalidateQueries({ queryKey: ['attendance'] });
       qc.invalidateQueries({ queryKey: ['attendance-detail', id] });
       qc.invalidateQueries({ queryKey: ['attendance-participants', id] });
+      qc.invalidateQueries({ queryKey: ['scanner-member-search', id] });
       if (record?.eventId) qc.invalidateQueries({ queryKey: ['event-tickets', record.eventId] });
       if (record?.eventId) qc.invalidateQueries({ queryKey: ['event-attendance-days', record.eventId] });
     },
@@ -166,12 +168,19 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
 
   const canConfirmScan = recent && scanRequest?.preview && !scanError
     && (recent.eventDay ? recent.eventDay.status === 'pending' : !recent.alreadyCheckedIn);
+  const alreadyCheckedIn = recent && (recent.eventDay ? recent.eventDay.status === 'already_present' : recent.alreadyCheckedIn);
   const memberSearch = useQuery({
     queryKey: ['scanner-member-search', id, debouncedSearch],
-    queryFn: () => attendanceService.searchMembers(id, { q: debouncedSearch, page: 1, limit: 20 }),
+    queryFn: () => attendanceService.searchMembers(id, { q: debouncedSearch, page: 1, limit: 20, scanner: true }),
     enabled: !!id && !canScanTickets && debouncedSearch.length >= 3,
   });
   const eventId = ticketEventId || record?.eventId;
+  const guestSearch = useQuery({
+    queryKey: ['attendance-participants', id, 'scanner', debouncedSearch],
+    queryFn: () => attendanceService.getParticipants(id, { q: debouncedSearch, limit: 30 }),
+    enabled: Boolean(id && debouncedSearch.length >= 3 && hasPermission('attendance:read')),
+  });
+  const walkIns = guestSearch.data?.data.filter(person => !person.userId && !person.eventTicket) ?? [];
   const ticketSearch = useQuery({
     queryKey: ['event-tickets', eventId],
     queryFn: () => eventsService.getEventTickets(eventId!),
@@ -298,7 +307,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
         </div>
         <div className="flex flex-wrap gap-2">
         {ticketEventId && record && (
-          <Button variant="outline" onClick={() => setQrControlsOpen(true)}>QR Controls</Button>
+          <Button variant="outline" onClick={() => setQrControlsOpen(true)}>Attendee self-check-in QR</Button>
         )}
         {status === 'scanning' || status === 'starting' ? (
           <Button variant="outline" onClick={stopCamera}>
@@ -377,7 +386,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
       <Dialog open={scanDialogOpen} onOpenChange={open => { if (!open) closeScanDialog(); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>{scanError ? 'Check-in unavailable' : canConfirmScan ? 'Confirm check-in' : recent ? 'Attendance result' : 'Looking up attendee'}</DialogTitle>
+            <DialogTitle>{scanError ? 'Check-in unavailable' : alreadyCheckedIn ? 'Already checked in' : canConfirmScan ? 'Confirm check-in' : recent ? 'Attendance result' : 'Looking up attendee'}</DialogTitle>
             <DialogDescription>Move the QR code away from the camera before scanning the next attendee.</DialogDescription>
           </DialogHeader>
           {scanError && <Alert variant="destructive"><AlertDescription>{scanError}</AlertDescription></Alert>}
@@ -399,7 +408,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
           {scanMemberQr.isPending && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" /> {scanRequest?.preview ? 'Finding attendee…' : 'Saving check-in…'}</p>}
           <DialogFooter>
             <Button variant={canConfirmScan ? 'outline' : 'default'} disabled={scanMemberQr.isPending} onClick={closeScanDialog}>
-              {canConfirmScan ? 'Cancel' : recent?.eventDay?.status === 'recorded' || (recent && !scanRequest?.preview && !scanError) ? 'OK' : 'Close'}
+              {canConfirmScan ? 'Cancel' : alreadyCheckedIn ? 'Close' : recent?.eventDay?.status === 'recorded' || (recent && !scanRequest?.preview && !scanError) ? 'OK' : 'Close'}
             </Button>
             {canConfirmScan && scanRequest && <Button disabled={scanMemberQr.isPending} onClick={() => {
               const request = { ...scanRequest, preview: false };
@@ -411,7 +420,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
       </Dialog>
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">{canScanTickets ? 'Search registered attendees' : 'Search members'}</CardTitle>
+          <CardTitle className="text-base">Search attendees</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2">
@@ -437,13 +446,26 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
             </Button>
           </div>
 
+          {walkIns.length > 0 && <div className="rounded-lg border">
+            <p className="p-3 text-xs font-medium text-muted-foreground">Guests already on the attendance roster</p>
+            {walkIns.map(person => <div key={person.id} className="flex items-center justify-between gap-2 border-t p-3">
+              <div className="min-w-0"><p className="font-medium">{person.guestName}</p><p className="break-all text-xs text-muted-foreground">{person.guestEmail || person.guestPhone}</p></div>
+              <Badge variant="outline" className="shrink-0">{person.status === 'present' ? 'On attendance roster' : person.status}</Badge>
+            </div>)}
+          </div>}
           {canScanTickets ? <div className="max-h-72 overflow-y-auto rounded-lg border">
             {debouncedSearch.length < 2 ? <p className="p-4 text-sm text-muted-foreground">Enter at least two characters.</p>
               : ticketSearch.isFetching ? <p className="p-4 text-sm">Searching attendees…</p>
               : ticketSearch.isError ? <Button variant="ghost" onClick={() => ticketSearch.refetch()}>Retry attendee search</Button>
               : matchingTickets.length ? matchingTickets.map((ticket: any) => <div key={ticket.id} className="flex items-center justify-between gap-2 border-b p-3">
                 <div className="min-w-0"><p className="font-medium">{ticket.user ? `${ticket.user.firstName} ${ticket.user.lastName}` : ticket.guestName}</p><p className="break-all text-xs text-muted-foreground">{ticket.user?.email || ticket.guestEmail} · {ticket.ticketNumber}</p></div>
-                <Button size="sm" variant="outline" disabled={scanMemberQr.isPending || !scannerSessionActive} onClick={() => handleDetected(ticket.ticketNumber, false, 'ticket')}>Select</Button>
+                {ticket.checkedInToday
+                  ? <Badge variant="outline" className="shrink-0 text-green-600">Checked in today</Badge>
+                  : ticket.markedAbsentToday
+                    ? <Badge variant="outline" className="shrink-0">Marked absent</Badge>
+                    : !['confirmed', 'used'].includes(ticket.status)
+                      ? <Badge variant="outline" className="shrink-0 capitalize">{ticket.status}</Badge>
+                      : <Button size="sm" variant="outline" disabled={scanMemberQr.isPending || !scannerSessionActive} onClick={() => handleDetected(ticket.ticketNumber, false, 'ticket')}>Check in</Button>}
               </div>) : <p className="p-4 text-sm text-muted-foreground">No registered attendees match.</p>}
           </div> : <div className="overflow-hidden rounded-lg border">
             <div className="flex items-center justify-between border-b px-3 py-1.5 text-xs text-muted-foreground">
@@ -465,7 +487,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
                   const checked = selectedIds.has(member.id);
                   return (
                     <label key={member.id} className={`grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-b px-3 py-1.5 last:border-b-0 ${member.alreadyCheckedIn ? 'bg-muted/40 text-muted-foreground' : 'hover:bg-muted/40'}`}>
-                      <Checkbox
+                      {!member.alreadyCheckedIn && !member.markedAbsentToday && <Checkbox
                         checked={checked}
                         disabled={member.alreadyCheckedIn}
                         onCheckedChange={value => setSelectedIds(current => {
@@ -474,12 +496,12 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
                           else next.delete(member.id);
                           return next;
                         })}
-                      />
-                      <div className="min-w-0 leading-tight">
+                      />}
+                      <div className={`min-w-0 leading-tight ${member.alreadyCheckedIn || member.markedAbsentToday ? 'col-span-2' : ''}`}>
                         <div className="truncate text-sm font-medium">{name} {member.memberType === 'child' && <span className="text-xs text-accent">(Child)</span>}</div>
                         {member.email && <div className="truncate text-xs text-muted-foreground">{member.email}</div>}
                       </div>
-                      <div className="max-w-[110px] truncate text-right text-xs text-muted-foreground sm:max-w-[150px]">{member.alreadyCheckedIn ? 'Checked in' : member.phone || ''}</div>
+                      <div className="text-right text-xs text-muted-foreground">{member.alreadyCheckedIn ? <Badge variant="outline" className="text-green-600">Checked in</Badge> : member.markedAbsentToday ? <Badge variant="outline">Marked absent</Badge> : member.phone || ''}</div>
                     </label>
                   );
                 })
