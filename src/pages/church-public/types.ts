@@ -41,6 +41,9 @@ export interface PublicEvent {
   currency?: string;
   requiresTicket: boolean;
   allowPublicTicketing?: boolean;
+  status?: 'upcoming' | 'ongoing' | 'completed' | 'cancelled';
+  ended?: boolean;
+  bookingOpen?: boolean;
   ticketCategories?: TicketCategory[];
   church: { id?: string; name: string };
   scopeType?: 'one_church' | 'selected_churches' | 'all_churches';
@@ -84,6 +87,7 @@ export interface PageData {
   profile: Profile;
   ministryName: string;
   events: PublicEvent[];
+  publicEvent?: PublicEvent | null;
   campaigns: PublicCampaign[];
   churches: PublicChurch[];
   sermons: PublicSermon[];

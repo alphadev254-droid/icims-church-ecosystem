@@ -16,7 +16,8 @@ function EventCard({ event, accent }: { event: PublicEvent; accent: string }) {
   const day = date.toLocaleDateString('en-US', { day: 'numeric', timeZone: 'UTC' });
   const dateRange = formatEventDateRange(event.date, event.endDate);
   const time = event.time || date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-  const actionLabel = event.requiresTicket ? (event.isFree ? 'RSVP Free' : 'Get Tickets') : 'Open Event';
+  const actionLabel = event.requiresTicket && event.bookingOpen !== false
+    ? (event.isFree ? 'RSVP Free' : 'Get Tickets') : 'Open Event';
   const eventUrl = buildPublicEventUrl(event.id, null, event.availableChurches?.map(church => church.id));
 
   return (

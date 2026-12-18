@@ -266,13 +266,15 @@ function PublicEventDetail({ event, accent }: {
   const { fees, feesLoading } = selection;
   const [form, setForm] = useState({ guestName: '', guestEmail: '', guestPhone: '' });
   const eventImage = resolveImg(event.imageUrl);
+  const canBook = event.requiresTicket && event.allowPublicTicketing && event.bookingOpen !== false
+    && !event.ended && event.status !== 'cancelled';
   const openTicketDialog = () => {
-    setDialogOpen(true);
+    if (canBook) setDialogOpen(true);
   };
 
   const submitTicket = async (submitEvent: React.FormEvent) => {
     submitEvent.preventDefault();
-    if (!affiliation.value || !selection.valid || (!selection.isFree && !fees)) return;
+    if (!canBook || !affiliation.value || !selection.valid || (!selection.isFree && !fees)) return;
     const contact = guestTicketContact.safeParse(form);
     if (!contact.success) {
       toast.error(contact.error.issues[0].message);
@@ -358,10 +360,16 @@ function PublicEventDetail({ event, accent }: {
             <p style={{ margin: '2px 0 18px', color: '#121D39', fontWeight: 800, fontSize: 22 }}>
               {!event.requiresTicket ? 'No ticket needed' : selection.categories.length ? 'Choose a ticket category' : event.isFree ? 'Free' : `${event.currency} ${event.ticketPrice?.toLocaleString()}`}
             </p>
-            {event.requiresTicket && event.allowPublicTicketing ? (
+            {event.status === 'cancelled' ? (
+              <p style={{ margin: 0, color: '#64748b', fontSize: 13 }}>This event has been cancelled.</p>
+            ) : event.ended ? (
+              <p style={{ margin: 0, color: '#64748b', fontSize: 13 }}>This event has ended.</p>
+            ) : canBook ? (
               <Button className="w-full" style={{ background: accent, color: '#121D39' }} onClick={openTicketDialog}>
                 {event.isFree ? 'Get Free Ticket' : 'Get Ticket'}
               </Button>
+            ) : event.requiresTicket ? (
+              <p style={{ margin: 0, color: '#64748b', fontSize: 13 }}>Ticket booking is closed.</p>
             ) : (
               <p style={{ margin: 0, color: '#64748b', fontSize: 13, lineHeight: 1.6 }}>You can attend this event without booking a ticket.</p>
             )}
@@ -421,13 +429,18 @@ export default function ChurchPublicPage({ slug }: { slug: string }) {
   const [activeHref, setActiveHref] = useState('#home');
   const detailRoute = getPublicDetailRoute();
   const isCheckInRoute = detailRoute?.type === 'check-in';
+  const eventId = detailRoute?.type === 'events' ? detailRoute.id : undefined;
 
   useEffect(() => {
     if (isCheckInRoute) {
       setLoading(false);
       return;
     }
-    fetch(`${API_BASE}/p/${slug}`)
+    const controller = new AbortController();
+    setLoading(true);
+    setNotFound(false);
+    const params = eventId ? `?eventId=${encodeURIComponent(eventId)}` : '';
+    fetch(`${API_BASE}/p/${encodeURIComponent(slug)}${params}`, { signal: controller.signal })
       .then(r => {
         if (!r.ok) {
           setNotFound(true);
@@ -441,10 +454,12 @@ export default function ChurchPublicPage({ slug }: { slug: string }) {
         setLoading(false);
       })
       .catch(() => {
+        if (controller.signal.aborted) return;
         setNotFound(true);
         setLoading(false);
       });
-  }, [slug, isCheckInRoute]);
+    return () => controller.abort();
+  }, [slug, isCheckInRoute, eventId]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 20);
@@ -551,7 +566,9 @@ export default function ChurchPublicPage({ slug }: { slug: string }) {
 
   const page = detailRoute ? detailRoute.type : (activeHref.replace('#', '') || 'home');
   const detailCampaign = detailRoute?.type === 'giving' ? campaigns.find(campaign => campaign.id === detailRoute.id) : null;
-  const detailEvent = detailRoute?.type === 'events' ? events.find(event => event.id === detailRoute.id) : null;
+  const detailEvent = detailRoute?.type === 'events'
+    ? data.publicEvent?.id === detailRoute.id ? data.publicEvent : events.find(event => event.id === detailRoute.id)
+    : null;
 
   return (
     <div className="cp-page" style={{
