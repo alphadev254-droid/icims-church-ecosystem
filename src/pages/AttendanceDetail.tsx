@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { useRole } from '@/hooks/useRole';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -25,6 +26,7 @@ export default function AttendanceDetailPage() {
   const { hasPermission } = useRole();
   const [qrOpen, setQrOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [search, setSearch] = useState('');
   const [genderFilter, setGenderFilter] = useState('all');
   const [ageFilter, setAgeFilter] = useState('all');
   const [churchFilter, setChurchFilter] = useState('all');
@@ -175,7 +177,9 @@ export default function AttendanceDetailPage() {
     const genderMatches = genderFilter === 'all' || meta.gender === genderFilter;
     const ageMatches = ageFilter === 'all' || meta.ageBracket === ageFilter;
     const churchMatches = churchFilter === 'all' || meta.attendanceChurchId === churchFilter;
-    return genderMatches && ageMatches && churchMatches;
+    const query = search.trim().toLowerCase();
+    const matches = !query || [meta.name, meta.contact, meta.ticketNumber, participant.user?.email, participant.user?.phone, participant.guestEmail, participant.guestPhone].some(value => value?.toLowerCase().includes(query));
+    return genderMatches && ageMatches && churchMatches && matches;
   });
   const qrCount = record._count?.participants ?? participantsResponse?.pagination.total ?? 0;
   const maleCount = participants.filter(p => getParticipantMeta(p).gender === 'male').length;
@@ -267,7 +271,7 @@ export default function AttendanceDetailPage() {
   ];
 
   return (
-    <div className="space-y-6">
+      <div className="min-w-0 space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <Button variant="ghost" size="icon" onClick={() => navigate(record.eventId ? `/dashboard/attendance?tab=events&eventId=${encodeURIComponent(record.eventId)}` : '/dashboard/attendance')}>
@@ -365,7 +369,8 @@ export default function AttendanceDetailPage() {
                 pdfTitle={`${record.serviceType} Attendance Participants`}
                 summary={participantExportSummary}
               />
-              <div className="grid grid-cols-2 gap-2 sm:w-[700px] sm:grid-cols-4">
+              <Input aria-label="Search attendees" placeholder="Search name, email, phone or ticket" value={search} onChange={e => setSearch(e.target.value)} />
+              <div className="grid w-full grid-cols-2 gap-2 lg:grid-cols-4">
                 <Select value={participantTypeFilter} onValueChange={value => setParticipantTypeFilter(value as typeof participantTypeFilter)}>
                   <SelectTrigger><SelectValue placeholder="Type" /></SelectTrigger>
                   <SelectContent>
@@ -409,7 +414,7 @@ export default function AttendanceDetailPage() {
           </div>
         </CardHeader>
         <CardContent className="space-y-4 p-4 pt-0 sm:p-0">
-          <div className="space-y-3 sm:hidden">
+          <div className="hidden">
             {participantsLoading ? (
               <div className="rounded-lg border p-6 text-center text-sm text-muted-foreground">Loading participants...</div>
             ) : filteredParticipants.length ? filteredParticipants.map(participant => {
@@ -442,8 +447,8 @@ export default function AttendanceDetailPage() {
               <div className="rounded-lg border p-6 text-center text-sm text-muted-foreground">No participants match the filters.</div>
             )}
           </div>
-          <div className="hidden overflow-x-auto sm:block">
-            <Table>
+          <div className="min-w-0 max-w-full overflow-x-auto">
+            <Table className="min-w-[1400px]">
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>

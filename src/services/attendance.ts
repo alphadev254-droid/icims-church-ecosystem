@@ -55,7 +55,7 @@ export interface AttendanceParticipant {
   id: string;
   attendanceId: string;
   alreadyCheckedIn?: boolean;
-  eventDay?: { day: string; status: 'recorded' | 'already_present' | 'marked_absent' };
+  eventDay?: { day: string; status: 'pending' | 'recorded' | 'already_present' | 'marked_absent' };
   userId?: string | null;
   guestName?: string | null;
   guestEmail?: string | null;
@@ -233,12 +233,12 @@ export const attendanceService = {
     const { data } = await apiClient.post(`/attendance/${id}/qr/regenerate`);
     return data.data;
   },
-  scanMemberQr: async (id: string, token: string): Promise<AttendanceParticipant> => {
-    const { data } = await apiClient.post(`/attendance/${id}/scan-member`, { token });
+  scanMemberQr: async (id: string, token: string, preview = false): Promise<AttendanceParticipant> => {
+    const { data } = await apiClient.post(`/attendance/${id}/scan-member`, { token, preview });
     return { ...data.data, alreadyCheckedIn: data.alreadyCheckedIn === true, eventDay: data.eventDay };
   },
-  scanTicket: async (id: string, ticket: string): Promise<AttendanceParticipant> => {
-    const { data } = await apiClient.post(`/attendance/${id}/scan-ticket`, { ticket });
+  scanTicket: async (id: string, ticket: string, preview = false): Promise<AttendanceParticipant> => {
+    const { data } = await apiClient.post(`/attendance/${id}/scan-ticket`, { ticket, preview });
     return { ...data.data, alreadyCheckedIn: data.alreadyCheckedIn === true, eventDay: data.eventDay };
   },
   scanVisitor: async (id: string, dto: { guestName: string; guestEmail?: string; guestPhone?: string; guestGender?: string; guestAgeBracket?: string; guestResidentialArea?: string; guestHowHeard?: string; guestNotes?: string; guestFirstTime?: boolean; invitedBy?: string; invitedByUserId?: string; isNewConvert?: boolean }): Promise<AttendanceParticipant> => {

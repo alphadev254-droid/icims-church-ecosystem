@@ -25,6 +25,7 @@ export const guestTicketContact = z.object({
   guestName: z.string().trim().min(1, 'Enter a full name.').max(120).regex(/^[^\x00-\x1F\x7F]*$/, 'Enter the name on one line.'),
   guestEmail: z.string().trim().max(191).email('Enter a valid email.'),
   guestPhone: z.string().trim().max(40).regex(/^[+\d ().-]*$/, 'Enter a valid phone number.'),
+  guestGender: z.enum(['male', 'female', 'other'], { errorMap: () => ({ message: 'Select your gender.' }) }),
 });
 
 export function formatTicketPrice(priceMinor: number, currency?: string | null) {

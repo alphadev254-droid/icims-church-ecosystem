@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { attendanceService, type AttendanceParticipant } from '@/services/attendance';
+import { eventsService } from '@/services/events';
 import { useRole } from '@/hooks/useRole';
 import { useHasFeature } from '@/hooks/usePackageFeatures';
 import { PACKAGE_FEATURES } from '@/lib/package-features';
@@ -12,17 +13,20 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AddAttendeesDialog } from '@/components/attendance/AddAttendeesDialog';
 import { AttendanceQrDialog } from '@/components/attendance/AttendanceQrDialog';
 import { ArrowLeft, Camera, CheckCircle2, Loader2, QrCode, Search, ShieldAlert, UserPlus, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
 type ScannerStatus = 'idle' | 'starting' | 'scanning' | 'unsupported' | 'error';
+type ScanRequest = { value: string; mode: 'member' | 'ticket'; preview: boolean };
 
 function checkInResult(participant: AttendanceParticipant) {
   if (!participant.eventDay) return participant.alreadyCheckedIn ? 'Already checked in' : 'Checked in';
   const day = new Date(participant.eventDay.day).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
   switch (participant.eventDay.status) {
+    case 'pending': return `Ready to check in on ${day}`;
     case 'already_present': return `Already present on ${day}`;
     case 'marked_absent': return `Marked absent by staff on ${day}. Review daily attendance to change it.`;
     case 'recorded': return `Marked present on ${day}`;
@@ -46,12 +50,16 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
   const scanningRef = useRef(false);
   const scanBusyRef = useRef(false);
   const lastScanRef = useRef<{ value: string; at: number } | null>(null);
+  const scanDialogRef = useRef(false);
   const inactiveToastShownRef = useRef(false);
   const [status, setStatus] = useState<ScannerStatus>('idle');
   const [searchValue, setSearchValue] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [recent, setRecent] = useState<AttendanceParticipant | null>(null);
+  const [scanRequest, setScanRequest] = useState<ScanRequest | null>(null);
+  const [scanError, setScanError] = useState('');
+  const [scanDialogOpen, setScanDialogOpen] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [addVisitorOpen, setAddVisitorOpen] = useState(false);
   const [qrControlsOpen, setQrControlsOpen] = useState(false);
@@ -101,21 +109,18 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
   };
 
   const scanMemberQr = useMutation({
-    mutationFn: (value: string) => scanMode === 'ticket' ? attendanceService.scanTicket(id, value) : attendanceService.scanMemberQr(id, value),
+    mutationFn: ({ value, mode, preview }: ScanRequest) => mode === 'ticket' ? attendanceService.scanTicket(id, value, preview) : attendanceService.scanMemberQr(id, value, preview),
     onMutate: () => {
       scanBusyRef.current = true;
     },
-    onSuccess: (participant) => {
+    onSuccess: (participant, request) => {
       if (participant?.attendanceId && participant.attendanceId !== id) {
-        toast.error('Scanned successfully elsewhere, but not on this attendance record.');
+        setScanError('This attendee belongs to another attendance record.');
         return;
       }
       setRecent(participant);
-      const user = participant.user;
-      const name = user ? `${user.firstName} ${user.lastName}` : participant.guestName || 'Attendee';
-      const message = `${name} · ${checkInResult(participant)}`;
-      if (participant.eventDay?.status === 'marked_absent') toast.warning(message);
-      else toast.success(message);
+      setScanError('');
+      if (request.preview) return;
       qc.invalidateQueries({ queryKey: ['attendance'] });
       qc.invalidateQueries({ queryKey: ['attendance-detail', id] });
       qc.invalidateQueries({ queryKey: ['attendance-participants', id] });
@@ -123,33 +128,64 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
       if (record?.eventId) qc.invalidateQueries({ queryKey: ['event-attendance-days', record.eventId] });
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Could not check in the attendee');
+      setScanError(err.response?.data?.message || 'Could not check in the attendee.');
     },
     onSettled: () => {
       scanBusyRef.current = false;
     },
   });
 
-  const handleDetected = (value: string) => {
+  const handleDetected = (value: string, fromCamera = false, mode = scanMode) => {
     const trimmed = value.trim();
-    if (!trimmed || scanBusyRef.current) return;
+    if (!trimmed || scanBusyRef.current || scanDialogRef.current) return;
     const now = Date.now();
-    if (lastScanRef.current?.value === trimmed && now - lastScanRef.current.at < 3000) return;
-    lastScanRef.current = { value: trimmed, at: now };
-    scanMemberQr.mutate(trimmed);
+    if (fromCamera && lastScanRef.current?.value === trimmed) {
+      lastScanRef.current.at = now;
+      return;
+    }
+    if (fromCamera) lastScanRef.current = { value: trimmed, at: now };
+    scanBusyRef.current = true;
+    scanDialogRef.current = true;
+    setRecent(null);
+    setScanError('');
+    setScanDialogOpen(true);
+    const request = { value: trimmed, mode, preview: true };
+    setScanRequest(request);
+    scanMemberQr.mutate(request);
   };
+
+  function closeScanDialog() {
+    if (scanMemberQr.isPending) return;
+    if (lastScanRef.current) lastScanRef.current.at = Date.now();
+    scanDialogRef.current = false;
+    setScanDialogOpen(false);
+    setScanRequest(null);
+    setRecent(null);
+    setScanError('');
+  }
+
+  const canConfirmScan = recent && scanRequest?.preview && !scanError
+    && (recent.eventDay ? recent.eventDay.status === 'pending' : !recent.alreadyCheckedIn);
   const memberSearch = useQuery({
     queryKey: ['scanner-member-search', id, debouncedSearch],
     queryFn: () => attendanceService.searchMembers(id, { q: debouncedSearch, page: 1, limit: 20 }),
-    enabled: !!id && debouncedSearch.length >= 3,
+    enabled: !!id && !canScanTickets && debouncedSearch.length >= 3,
   });
+  const eventId = ticketEventId || record?.eventId;
+  const ticketSearch = useQuery({
+    queryKey: ['event-tickets', eventId],
+    queryFn: () => eventsService.getEventTickets(eventId!),
+    enabled: Boolean(eventId && canScanTickets && debouncedSearch.length >= 2),
+  });
+  const matchingTickets = (ticketSearch.data ?? []).filter((ticket: any) =>
+    [ticket.user ? `${ticket.user.firstName} ${ticket.user.lastName}` : ticket.guestName, ticket.user?.email, ticket.user?.phone, ticket.guestEmail, ticket.guestPhone, ticket.ticketNumber]
+      .some(value => value?.toLowerCase().includes(debouncedSearch.toLowerCase())));
 
   const addSelectedMembers = useMutation({
     mutationFn: () => attendanceService.addManualMembers(id, Array.from(selectedIds)),
     onMutate: () => { scanBusyRef.current = true; },
     onSuccess: (response) => {
       const first = response.data?.[0];
-      if (first) setRecent(first);
       const user = first?.user;
       toast.success(
         response.created === 1 && user
@@ -201,7 +237,10 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
           if (videoRef.current.readyState >= 2) {
             const codes = await detector.detect(videoRef.current);
             const value = codes?.[0]?.rawValue;
-            if (value && requestId === cameraRequestRef.current) handleDetected(value);
+            if (requestId === cameraRequestRef.current && !scanDialogRef.current) {
+              if (value) handleDetected(value, true);
+              else if (lastScanRef.current && Date.now() - lastScanRef.current.at > 800) lastScanRef.current = null;
+            }
           }
         } catch {
           // Keep scanning; camera frames can occasionally fail detection.
@@ -335,26 +374,44 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
           <Button type="submit" disabled={!record || !scannerSessionActive || scanMemberQr.isPending}>Check in ticket</Button>
         </form>
       )}
-      {recent && (
-        <Card aria-live="polite">
-          <CardContent className="flex items-start gap-3 p-4">
-            {recent.eventDay?.status === 'marked_absent'
-              ? <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-              : <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />}
-            <div className="min-w-0 space-y-1 text-sm">
-              <p className="font-semibold">{recentName} · {checkInResult(recent)}</p>
-              {recentTicket && <p>{recentTicket.categoryName || 'Standard'} · <span className="font-mono">{recentTicket.ticketNumber}</span></p>}
-              {recentTicket?.attendeeAffiliation && <p>{formatTicketAffiliation(recentTicket)}</p>}
-              {recentChurch && <p className="text-muted-foreground">{recentTicket ? 'Issuing church' : 'Church'} · {recentChurch}</p>}
-              {(recentEmail || recentPhone) && <p className="break-words text-muted-foreground">{[recentEmail, recentPhone].filter(Boolean).join(' · ')}</p>}
-              {!recent.eventDay && recent.checkedInAt && <p className="text-xs text-muted-foreground">{new Date(recent.checkedInAt).toLocaleString()}</p>}
+      <Dialog open={scanDialogOpen} onOpenChange={open => { if (!open) closeScanDialog(); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{scanError ? 'Check-in unavailable' : canConfirmScan ? 'Confirm check-in' : recent ? 'Attendance result' : 'Looking up attendee'}</DialogTitle>
+            <DialogDescription>Move the QR code away from the camera before scanning the next attendee.</DialogDescription>
+          </DialogHeader>
+          {scanError && <Alert variant="destructive"><AlertDescription>{scanError}</AlertDescription></Alert>}
+          {recent && <div className="space-y-3 rounded-lg border p-4">
+            <div className="flex items-center gap-2">
+              {recent.eventDay?.status === 'marked_absent' ? <ShieldAlert className="h-5 w-5 text-amber-600" />
+                : !canConfirmScan && <CheckCircle2 className="h-5 w-5 text-emerald-600" />}
+              <p className="font-semibold">{recentName}</p>
             </div>
-          </CardContent>
-        </Card>
-      )}
+            <p className="text-sm font-medium">{checkInResult(recent)}</p>
+            <div className="space-y-1 text-sm text-muted-foreground">
+              {recentTicket && <p className="break-all">{recentTicket.categoryName || 'Standard'} · {recentTicket.ticketNumber}</p>}
+              {recentTicket?.attendeeAffiliation && <p>{formatTicketAffiliation(recentTicket)}</p>}
+              {recentChurch && <p>{recentChurch}</p>}
+              {(recentEmail || recentPhone) && <p className="break-words">{[recentEmail, recentPhone].filter(Boolean).join(' · ')}</p>}
+              {(recent.user?.gender || recent.guestGender) && <p className="capitalize">{recent.user?.gender || recent.guestGender}</p>}
+            </div>
+          </div>}
+          {scanMemberQr.isPending && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" /> {scanRequest?.preview ? 'Finding attendee…' : 'Saving check-in…'}</p>}
+          <DialogFooter>
+            <Button variant={canConfirmScan ? 'outline' : 'default'} disabled={scanMemberQr.isPending} onClick={closeScanDialog}>
+              {canConfirmScan ? 'Cancel' : recent?.eventDay?.status === 'recorded' || (recent && !scanRequest?.preview && !scanError) ? 'OK' : 'Close'}
+            </Button>
+            {canConfirmScan && scanRequest && <Button disabled={scanMemberQr.isPending} onClick={() => {
+              const request = { ...scanRequest, preview: false };
+              setScanRequest(request);
+              scanMemberQr.mutate(request);
+            }}>Check in</Button>}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">Search Member</CardTitle>
+          <CardTitle className="text-base">{canScanTickets ? 'Search registered attendees' : 'Search members'}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2">
@@ -366,21 +423,29 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
                   setSearchValue(event.target.value);
                   setSelectedIds(new Set());
                 }}
-                placeholder="Name or email"
+                placeholder={canScanTickets ? 'Name, email, phone or ticket' : 'Name or email'}
                 className="pl-9"
                 autoComplete="off"
               />
             </div>
-            <Button className="min-w-24 px-3 text-xs sm:min-w-32 sm:text-sm" disabled={!selectedIds.size || addSelectedMembers.isPending || scanMemberQr.isPending} onClick={() => addSelectedMembers.mutate()}>
+            {!canScanTickets && <Button className="min-w-24 px-3 text-xs sm:min-w-32 sm:text-sm" disabled={!selectedIds.size || addSelectedMembers.isPending || scanMemberQr.isPending} onClick={() => addSelectedMembers.mutate()}>
               {addSelectedMembers.isPending ? 'Checking...' : selectedIds.size ? `Check In ${selectedIds.size}` : 'Check In'}
-            </Button>
+            </Button>}
             <Button type="button" variant="outline" className="px-3 text-xs sm:text-sm" onClick={() => setAddVisitorOpen(true)}>
               <UserPlus className="mr-1.5 h-4 w-4" />
               Visitor
             </Button>
           </div>
 
-          <div className="overflow-hidden rounded-lg border">
+          {canScanTickets ? <div className="max-h-72 overflow-y-auto rounded-lg border">
+            {debouncedSearch.length < 2 ? <p className="p-4 text-sm text-muted-foreground">Enter at least two characters.</p>
+              : ticketSearch.isFetching ? <p className="p-4 text-sm">Searching attendees…</p>
+              : ticketSearch.isError ? <Button variant="ghost" onClick={() => ticketSearch.refetch()}>Retry attendee search</Button>
+              : matchingTickets.length ? matchingTickets.map((ticket: any) => <div key={ticket.id} className="flex items-center justify-between gap-2 border-b p-3">
+                <div className="min-w-0"><p className="font-medium">{ticket.user ? `${ticket.user.firstName} ${ticket.user.lastName}` : ticket.guestName}</p><p className="break-all text-xs text-muted-foreground">{ticket.user?.email || ticket.guestEmail} · {ticket.ticketNumber}</p></div>
+                <Button size="sm" variant="outline" disabled={scanMemberQr.isPending || !scannerSessionActive} onClick={() => handleDetected(ticket.ticketNumber, false, 'ticket')}>Select</Button>
+              </div>) : <p className="p-4 text-sm text-muted-foreground">No registered attendees match.</p>}
+          </div> : <div className="overflow-hidden rounded-lg border">
             <div className="flex items-center justify-between border-b px-3 py-1.5 text-xs text-muted-foreground">
               <span>{selectedIds.size ? `${selectedIds.size} selected` : 'Select member(s)'}</span>
               {memberSearch.data?.pagination && <span>{memberSearch.data.pagination.total} match{memberSearch.data.pagination.total === 1 ? '' : 'es'}</span>}
@@ -422,7 +487,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
                 <div className="px-3 py-6 text-center text-sm text-muted-foreground">No members found.</div>
               )}
             </div>
-          </div>
+          </div>}
 
         </CardContent>
       </Card>

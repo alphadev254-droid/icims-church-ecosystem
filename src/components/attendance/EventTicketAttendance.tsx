@@ -29,6 +29,7 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
   const [scanner, setScanner] = useState<{ eventId: string; attendanceId: string } | null>(null);
   const [scannerVisible, setScannerVisible] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [search, setSearch] = useState('');
   const qc = useQueryClient();
   const { hasPermission } = useRole();
   const hasTicketScanning = useHasFeature(PACKAGE_FEATURES.EVENT_TICKET_SCANNING);
@@ -98,7 +99,11 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
 
   const attendedCount = eventTickets.filter((t: any) => t.attended).length;
   const categories = new Map<string, string>(eventTickets.map((ticket: any) => [ticket.categoryId ?? 'legacy', ticket.categoryName || 'Standard']));
-  const roster = categoryFilter === 'all' ? eventTickets : eventTickets.filter((ticket: any) => (ticket.categoryId ?? 'legacy') === categoryFilter);
+  const roster = eventTickets.filter((ticket: any) => {
+    const query = search.trim().toLowerCase();
+    return (categoryFilter === 'all' || (ticket.categoryId ?? 'legacy') === categoryFilter)
+      && (!query || [ticket.user ? `${ticket.user.firstName} ${ticket.user.lastName}` : ticket.guestName, ticket.user?.email, ticket.user?.phone, ticket.guestEmail, ticket.guestPhone, ticket.ticketNumber].some(value => value?.toLowerCase().includes(query)));
+  });
 
   return (
     <div className="space-y-6">
@@ -111,6 +116,7 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
               name: t.user ? `${t.user.firstName} ${t.user.lastName}` : t.guestName || 'Guest',
               email: t.user?.email || t.guestEmail || '',
               phone: t.user?.phone || t.guestPhone || '',
+              gender: t.user?.gender || t.guestGender || '',
               affiliation: formatTicketAffiliation(t),
               ticketNumber: t.ticketNumber,
               category: t.categoryName || 'Standard',
@@ -123,6 +129,7 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
               { label: 'Name', key: 'name' },
               { label: 'Email', key: 'email' },
               { label: 'Phone', key: 'phone' },
+              { label: 'Gender', key: 'gender' },
               { label: 'Attendee affiliation', key: 'affiliation' },
               { label: 'Ticket Number', key: 'ticketNumber' },
               { label: 'Category', key: 'category' },
@@ -161,6 +168,7 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
         <Card>
           <CardContent className="p-0">
             {eventCertificates.dayPicker && <div className="p-4">{eventCertificates.dayPicker}</div>}
+            <div className="p-4"><input className="w-full rounded-md border bg-background px-3 py-2 text-sm" aria-label="Search registered attendees" placeholder="Search name, email, phone or ticket" value={search} onChange={e => setSearch(e.target.value)} /></div>
             {categories.size > 1 && <div className="max-w-xs space-y-1 p-4">
               <Label htmlFor="attendance-category-filter">Ticket category</Label>
               <Select value={categoryFilter} onValueChange={setCategoryFilter}>
@@ -216,6 +224,7 @@ export function EventTicketAttendance({ event: selectedEvent }: { event: TicketA
                           <TableCell className="text-xs sm:text-sm text-muted-foreground whitespace-nowrap">
                             <p>{ticket.user?.email || ticket.guestEmail || '—'}</p>
                             {(ticket.user?.phone || ticket.guestPhone) && <p>{ticket.user?.phone || ticket.guestPhone}</p>}
+                            {(ticket.user?.gender || ticket.guestGender) && <p className="capitalize">{ticket.user?.gender || ticket.guestGender}</p>}
                           </TableCell>
                           <TableCell className="text-xs whitespace-nowrap">
                             <span className="font-mono">{ticket.ticketNumber}</span>

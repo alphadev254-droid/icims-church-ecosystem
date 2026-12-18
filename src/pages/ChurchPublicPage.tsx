@@ -23,6 +23,7 @@ import { Label } from '@/components/ui/label';
 import { Calendar, Check, Clock, Loader2, MapPin } from 'lucide-react';
 import { eventsService } from '@/services/events';
 import { TicketCategoryPicker } from '@/components/events/TicketCategoryPicker';
+import { GuestTicketGenderField } from '@/components/events/GuestTicketGenderField';
 import { useGuestTicketSelection } from '@/hooks/useGuestTicketSelection';
 import { TicketAffiliationFields, useTicketAffiliation } from '@/components/events/TicketAffiliation';
 import { guestTicketContact } from '@/lib/ticket-categories';
@@ -264,7 +265,7 @@ function PublicEventDetail({ event, accent }: {
   const selection = useGuestTicketSelection(event, '', dialogOpen);
   const affiliation = useTicketAffiliation(event?.id, dialogOpen);
   const { fees, feesLoading } = selection;
-  const [form, setForm] = useState({ guestName: '', guestEmail: '', guestPhone: '' });
+  const [form, setForm] = useState({ guestName: '', guestEmail: '', guestPhone: '', guestGender: '' });
   const eventImage = resolveImg(event.imageUrl);
   const canBook = event.requiresTicket && event.allowPublicTicketing && event.bookingOpen !== false
     && !event.ended && event.status !== 'cancelled';
@@ -288,6 +289,7 @@ function PublicEventDetail({ event, accent }: {
         guestName: contact.data.guestName!,
         guestEmail: contact.data.guestEmail!,
         guestPhone: contact.data.guestPhone || undefined,
+        guestGender: contact.data.guestGender,
         categoryId: selection.categoryId || undefined,
         quantity: selection.quantity,
       });
@@ -395,6 +397,7 @@ function PublicEventDetail({ event, accent }: {
                 <Input id="church-public-quantity" type="number" min={1} max={selection.maxQuantity} value={selection.quantity || ''} required disabled={loading} onChange={change => selection.setQuantity(Number(change.target.value))} />
               </div>}
               <div className="space-y-1"><Label htmlFor="church-ticket-name">Full Name *</Label><Input id="church-ticket-name" required maxLength={120} value={form.guestName} onChange={e => setForm(f => ({ ...f, guestName: e.target.value }))} /></div>
+              <GuestTicketGenderField id="church-ticket-gender" value={form.guestGender} onChange={guestGender => setForm(current => ({ ...current, guestGender }))} disabled={loading} />
               <div className="space-y-1"><Label htmlFor="church-ticket-email">Email *</Label><Input id="church-ticket-email" type="email" required maxLength={254} value={form.guestEmail} onChange={e => setForm(f => ({ ...f, guestEmail: e.target.value }))} /></div>
               <div className="space-y-1"><Label htmlFor="church-ticket-phone">Phone (optional)</Label><Input id="church-ticket-phone" type="tel" maxLength={40} value={form.guestPhone} onChange={e => setForm(f => ({ ...f, guestPhone: e.target.value }))} /></div>
               {!selection.isFree && (

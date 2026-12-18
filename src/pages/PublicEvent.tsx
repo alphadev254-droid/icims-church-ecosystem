@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { eventsService } from '@/services/events';
 import { TicketCategoryPicker } from '@/components/events/TicketCategoryPicker';
+import { GuestTicketGenderField } from '@/components/events/GuestTicketGenderField';
 import { useGuestTicketSelection } from '@/hooks/useGuestTicketSelection';
 import { TicketAffiliationFields, useTicketAffiliation } from '@/components/events/TicketAffiliation';
 import { guestTicketContact } from '@/lib/ticket-categories';
@@ -21,7 +22,7 @@ export default function PublicEventPage() {
   const [copied, setCopied] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [form, setForm] = useState({ guestName: '', guestEmail: '', guestPhone: '' });
+  const [form, setForm] = useState({ guestName: '', guestEmail: '', guestPhone: '', guestGender: '' });
   const [freeSuccess, setFreeSuccess] = useState<{ ticketNumbers: string[]; guestEmail: string } | null>(null);
   const { data: event, isLoading } = useQuery({
     queryKey: ['public-event', id],
@@ -88,6 +89,7 @@ export default function PublicEventPage() {
         guestName: contact.data.guestName!,
         guestEmail: contact.data.guestEmail!,
         guestPhone: contact.data.guestPhone || undefined,
+        guestGender: contact.data.guestGender,
         categoryId: selection.categoryId || undefined,
         quantity: selection.quantity,
       });
@@ -301,6 +303,7 @@ export default function PublicEventPage() {
                 required
               />
             </div>
+            <GuestTicketGenderField id="guestGender" value={form.guestGender} onChange={guestGender => setForm(current => ({ ...current, guestGender }))} disabled={loading} />
             <div className="space-y-1">
               <Label htmlFor="guestEmail">Email Address *</Label>
               <Input

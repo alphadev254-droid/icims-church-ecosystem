@@ -228,6 +228,7 @@ export const eventsService = {
     guestName: string;
     guestEmail: string;
     guestPhone?: string;
+    guestGender: 'male' | 'female' | 'other';
     quantity?: number;
   }): Promise<{
     isFree?: boolean;
