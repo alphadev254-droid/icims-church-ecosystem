@@ -41,7 +41,7 @@ export default function AttendanceDetailPage() {
     enabled: !!id,
   });
   const eventCertificates = useEventParticipantCertificates(record?.eventId);
-  const attendeeCertificateActions = (person: AttendanceParticipant) => eventCertificates.attendeeActions({
+  const attendeeCertificateTarget = (person: AttendanceParticipant) => ({
     participantId: person.id,
     present: person.status === 'present',
     key: person.userId ? `user:${person.userId}` : person.eventTicket ? `ticket:${person.eventTicket.id}` : `participant:${person.id}`,
@@ -294,7 +294,7 @@ export default function AttendanceDetailPage() {
           )}
           {canUpdate && (
             <Button variant="outline" onClick={() => navigate(`/dashboard/attendance/${record.id}/scan`)} className="gap-2">
-              <Camera className="h-4 w-4" /> Scan Attendee QR
+              <Camera className="h-4 w-4" /> {record.event?.requiresTicket ? 'Scan or find attendee' : 'Scan attendee QR'}
             </Button>
           )}
           <Button onClick={() => setQrOpen(true)} className="gap-2">
@@ -442,7 +442,7 @@ export default function AttendanceDetailPage() {
                     {meta.ticketNumber && <span className="col-span-2">Ticket: <strong className="text-foreground">{meta.ticketNumber} · {meta.ticketCategory}</strong></span>}
                     {meta.ticketAffiliation && <span className="col-span-2">Affiliation: <strong className="text-foreground">{meta.ticketAffiliation}</strong></span>}
                     <span className="col-span-2">Checked in: {new Date(participant.checkedInAt).toLocaleString()}</span>
-                    <div className="col-span-2">{attendeeCertificateActions(participant)}</div>
+                    <div className="col-span-2">{eventCertificates.dailyAttendance(attendeeCertificateTarget(participant))}{eventCertificates.certificateAction(attendeeCertificateTarget(participant))}</div>
                   </div>
                 </div>
               );
@@ -455,6 +455,7 @@ export default function AttendanceDetailPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
+                  {eventCertificates.showCertificates && <TableHead className="whitespace-nowrap">Certificate</TableHead>}
                   <TableHead>Contact</TableHead>
                   <TableHead>Gender</TableHead>
                   <TableHead>Age</TableHead>
@@ -471,12 +472,13 @@ export default function AttendanceDetailPage() {
               </TableHeader>
               <TableBody>
                 {participantsLoading ? (
-                  <TableRow><TableCell colSpan={13} className="py-10 text-center text-muted-foreground">Loading participants...</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={eventCertificates.showCertificates ? 14 : 13} className="py-10 text-center text-muted-foreground">Loading participants...</TableCell></TableRow>
                 ) : filteredParticipants.length ? filteredParticipants.map(participant => {
                   const meta = getParticipantMeta(participant);
                   return (
                     <TableRow key={participant.id}>
                       <TableCell className="font-medium">{meta.name}</TableCell>
+                      {eventCertificates.showCertificates && <TableCell className="whitespace-nowrap">{eventCertificates.certificateAction(attendeeCertificateTarget(participant))}</TableCell>}
                       <TableCell className="text-sm text-muted-foreground">{meta.contact}</TableCell>
                       <TableCell className="text-sm capitalize text-muted-foreground">{meta.gender || '-'}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">{meta.ageLabel || '-'}</TableCell>
@@ -489,19 +491,20 @@ export default function AttendanceDetailPage() {
                       <TableCell className="text-sm text-muted-foreground">{meta.homeChurch || '-'}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">{meta.attendanceChurch || '-'}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">
-                        <p>{meta.ticketNumber || '-'}</p>
-                        {meta.ticketCategory && <p className="text-xs">{meta.ticketCategory}</p>}
-                        {meta.ticketAffiliation && <p className="max-w-56 text-xs">{meta.ticketAffiliation}</p>}
+                        {meta.ticketNumber ? <div className="w-36 space-y-1" title={[meta.ticketNumber, meta.ticketCategory, meta.ticketAffiliation].filter(Boolean).join(' · ')}>
+                          <p className="truncate font-mono text-xs" title={meta.ticketNumber}>{meta.ticketNumber}</p>
+                          {meta.ticketCategory && <Badge variant="outline" className="max-w-full truncate font-normal">{meta.ticketCategory}</Badge>}
+                        </div> : '—'}
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">{participant.checkInMethod.replace(/_/g, ' ')}</TableCell>
                       <TableCell className="text-right text-sm text-muted-foreground">
                         {new Date(participant.checkedInAt).toLocaleString()}
-                        {attendeeCertificateActions(participant)}
+                        {eventCertificates.dailyAttendance(attendeeCertificateTarget(participant))}
                       </TableCell>
                     </TableRow>
                   );
                 }) : (
-                  <TableRow><TableCell colSpan={13} className="py-10 text-center text-muted-foreground">No participants match the filters.</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={eventCertificates.showCertificates ? 14 : 13} className="py-10 text-center text-muted-foreground">No participants match the filters.</TableCell></TableRow>
                 )}
               </TableBody>
             </Table>

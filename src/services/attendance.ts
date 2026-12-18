@@ -238,8 +238,8 @@ export const attendanceService = {
     const { data } = await apiClient.post(`/attendance/${id}/scan-member`, { token, preview });
     return { ...data.data, alreadyCheckedIn: data.alreadyCheckedIn === true, eventDay: data.eventDay };
   },
-  scanTicket: async (id: string, ticket: string, preview = false): Promise<AttendanceParticipant> => {
-    const { data } = await apiClient.post(`/attendance/${id}/scan-ticket`, { ticket, preview });
+  scanTicket: async (id: string, ticket: string, preview = false, manual = false): Promise<AttendanceParticipant> => {
+    const { data } = await apiClient.post(`/attendance/${id}/scan-ticket`, { ticket, preview, manual });
     return { ...data.data, alreadyCheckedIn: data.alreadyCheckedIn === true, eventDay: data.eventDay };
   },
   scanVisitor: async (id: string, dto: { guestName: string; guestEmail?: string; guestPhone?: string; guestGender?: string; guestAgeBracket?: string; guestResidentialArea?: string; guestHowHeard?: string; guestNotes?: string; guestFirstTime?: boolean; invitedBy?: string; invitedByUserId?: string; isNewConvert?: boolean }): Promise<AttendanceParticipant> => {

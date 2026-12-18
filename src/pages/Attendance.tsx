@@ -34,7 +34,6 @@ import { digitsInputProps, digitsOnly, sanitizeDigitsInput } from '@/lib/numeric
 import { ViewAttendanceDialog } from '@/components/attendance/ViewAttendanceDialog';
 import { apiErrorMessage, isForbiddenError } from '@/lib/api-error';
 import { PACKAGE_FEATURES } from '@/lib/package-features';
-import { EventTicketAttendance, type TicketAttendanceEvent } from '@/components/attendance/EventTicketAttendance';
 
 type AttendanceTarget = 'service' | 'event';
 const HISTORY_PAGE_SIZE = 25;
@@ -44,7 +43,6 @@ export default function AttendancePage() {
   const [startQrOpen, setStartQrOpen] = useState(false);
   const [startMethodOpen, setStartMethodOpen] = useState(false);
   const [historyPage, setHistoryPage] = useState(1);
-  const [rosterEvent, setRosterEvent] = useState<TicketAttendanceEvent | null>(null);
   const [selectedServiceId, setSelectedServiceId] = useState('');
   const [startQrEventId, setStartQrEventId] = useState('');
   const [startQrDate, setStartQrDate] = useState(() => toDateTimeLocalInputValue(new Date()));
@@ -74,9 +72,7 @@ export default function AttendancePage() {
   const { hasPermission } = useRole();
   const hasAttendanceFeature = useHasFeature('attendance_tracking');
   const hasEventAttendance = useHasFeature(PACKAGE_FEATURES.EVENT_ATTENDANCE);
-  const hasEventReports = useHasFeature(PACKAGE_FEATURES.EVENT_REPORTS);
   const canCreate = hasPermission('attendance:create') && hasAttendanceFeature;
-  const canViewRoster = hasEventReports && hasPermission('tickets:read');
   const user = useAuthStore(state => state.user);
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -208,9 +204,7 @@ export default function AttendancePage() {
       qc.invalidateQueries({ queryKey: ['services'] });
       setDialogOpen(false);
       if (request.eventId) {
-        const event = startEvents.find(option => option.id === request.eventId);
-        if (event?.requiresTicket && canViewRoster) setRosterEvent({ ...event, attendanceId: record.id });
-        else navigate(`/dashboard/attendance/${record.id}`);
+        navigate(`/dashboard/attendance/${record.id}`);
       } else if (canUpdate) setAddAttendeesRecord(record);
     },
     onError: (err: any) => toast.error(err.response?.data?.message || 'Failed to record attendance'),
@@ -468,7 +462,7 @@ export default function AttendancePage() {
                 <Button variant="outline" className="h-auto w-full justify-start gap-3 whitespace-normal px-4 py-4 text-left"
                   onClick={() => { setStartMethodOpen(false); openAttendanceStart('manual'); }}>
                   <ClipboardList className="h-5 w-5 shrink-0" />
-                  <span className="space-y-1"><span className="block font-medium">Manual check-in</span><span className="block text-xs font-normal text-muted-foreground">{isEventAttendance ? 'Find registered attendees in the ticket roster or add walk-in attendees.' : 'Search for members and add guests to the attendance record yourself.'}</span></span>
+                  <span className="space-y-1"><span className="block font-medium">Manual check-in</span><span className="block text-xs font-normal text-muted-foreground">Open attendance details to find and check in attendees manually.</span></span>
                 </Button>
               </div>
             </DialogContent>
@@ -731,9 +725,6 @@ export default function AttendancePage() {
               >
                 Clear Filters
               </Button>
-              {visibleEvent?.requiresTicket && canViewRoster && (
-                <Button variant="outline" onClick={() => setRosterEvent(visibleEvent)}>Ticket Roster</Button>
-              )}
             </div>
           </div>
         </CardContent>
@@ -788,8 +779,8 @@ export default function AttendancePage() {
                         <TableCell className="whitespace-nowrap">Ticket check-ins</TableCell>
                         <TableCell colSpan={11} className="text-sm text-muted-foreground">Detailed counts unavailable</TableCell>
                         <TableCell>
-                          {ticketEvent && canViewRoster && (
-                            <Button size="sm" variant="outline" onClick={() => setRosterEvent({ id: ticketEvent.id, title: ticketEvent.title, date: r.date, churchId: r.churchId })}>Ticket Roster</Button>
+                          {ticketEvent && canStartAttendance && (
+                            <Button size="sm" variant="outline" disabled={createAttendanceMutation.isPending} onClick={() => createAttendanceMutation.mutate({ eventId: ticketEvent.id, churchId: r.churchId, date: r.date, serviceType: 'Event', totalAttendees: 0, startOnly: true })}>Open attendance</Button>
                           )}
                         </TableCell>
                       </TableRow>
@@ -946,12 +937,6 @@ export default function AttendancePage() {
         </CardContent>
       </Card>
 
-      <Dialog open={Boolean(rosterEvent)} onOpenChange={open => { if (!open) setRosterEvent(null); }}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
-          <DialogHeader><DialogTitle>{rosterEvent?.title} Ticket Roster</DialogTitle></DialogHeader>
-          {rosterEvent && <EventTicketAttendance key={rosterEvent.id} event={rosterEvent} />}
-        </DialogContent>
-      </Dialog>
 
       <Dialog
         open={dialogOpen}
@@ -967,7 +952,7 @@ export default function AttendancePage() {
           </DialogHeader>
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              {isEventAttendance ? 'For ticketed events, use the ticket roster to check in registered attendees. Open attendance details to add walk-ins.' : canUpdate ? 'The attendee list opens after you start. You can then mark people present.' : 'Start the attendance record. Staff with attendance editing permission can then add attendees.'}
+              {isEventAttendance ? 'Attendance details open after you start. Use attendee search to find registered attendees or add walk-ins.' : canUpdate ? 'The attendee list opens after you start. You can then mark people present.' : 'Start the attendance record. Staff with attendance editing permission can then add attendees.'}
             </p>
             {renderAttendanceTarget('manual', createAttendanceMutation.isPending)}
             {isEventAttendance && <div className="space-y-1.5">

@@ -21,7 +21,7 @@ import { ArrowLeft, Camera, CheckCircle2, Loader2, QrCode, Search, ShieldAlert, 
 import { toast } from 'sonner';
 
 type ScannerStatus = 'idle' | 'starting' | 'scanning' | 'unsupported' | 'error';
-type ScanRequest = { value: string; mode: 'member' | 'ticket'; preview: boolean };
+type ScanRequest = { value: string; mode: 'member' | 'ticket'; preview: boolean; manual?: boolean };
 
 function checkInResult(participant: AttendanceParticipant) {
   if (!participant.eventDay) return participant.alreadyCheckedIn ? 'Already checked in' : 'Checked in';
@@ -110,7 +110,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
   };
 
   const scanMemberQr = useMutation({
-    mutationFn: ({ value, mode, preview }: ScanRequest) => mode === 'ticket' ? attendanceService.scanTicket(id, value, preview) : attendanceService.scanMemberQr(id, value, preview),
+    mutationFn: ({ value, mode, preview, manual }: ScanRequest) => mode === 'ticket' ? attendanceService.scanTicket(id, value, preview, manual) : attendanceService.scanMemberQr(id, value, preview),
     onMutate: () => {
       scanBusyRef.current = true;
     },
@@ -151,7 +151,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
     setRecent(null);
     setScanError('');
     setScanDialogOpen(true);
-    const request = { value: trimmed, mode, preview: true };
+    const request = { value: trimmed, mode, preview: true, manual: mode === 'ticket' && !fromCamera };
     setScanRequest(request);
     scanMemberQr.mutate(request);
   };
@@ -380,7 +380,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
           form.reset();
         }}>
           <Input name="ticket" aria-label="Ticket number" placeholder="Enter ticket number" className="min-w-40 flex-1" required />
-          <Button type="submit" disabled={!record || !scannerSessionActive || scanMemberQr.isPending}>Check in ticket</Button>
+          <Button type="submit" disabled={!record || scanMemberQr.isPending}>Check in ticket</Button>
         </form>
       )}
       <Dialog open={scanDialogOpen} onOpenChange={open => { if (!open) closeScanDialog(); }}>
@@ -465,7 +465,7 @@ export function AttendanceScannerPanel({ id, ticketEventId }: { id: string; tick
                     ? <Badge variant="outline" className="shrink-0">Marked absent</Badge>
                     : !['confirmed', 'used'].includes(ticket.status)
                       ? <Badge variant="outline" className="shrink-0 capitalize">{ticket.status}</Badge>
-                      : <Button size="sm" variant="outline" disabled={scanMemberQr.isPending || !scannerSessionActive} onClick={() => handleDetected(ticket.ticketNumber, false, 'ticket')}>Check in</Button>}
+                      : <Button size="sm" variant="outline" disabled={scanMemberQr.isPending} onClick={() => handleDetected(ticket.ticketNumber, false, 'ticket')}>Check in</Button>}
               </div>) : <p className="p-4 text-sm text-muted-foreground">No registered attendees match.</p>}
           </div> : <div className="overflow-hidden rounded-lg border">
             <div className="flex items-center justify-between border-b px-3 py-1.5 text-xs text-muted-foreground">

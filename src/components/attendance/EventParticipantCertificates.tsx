@@ -28,6 +28,7 @@ export function useEventParticipantCertificates(eventId?: string | null) {
   const certificates = useQuery({
     queryKey: ['issued-event-certificates', eventId], queryFn: () => eventCertificates.listIssued(eventId!),
     enabled: Boolean(eventId && feature && canDownload),
+    refetchInterval: 30_000,
   });
   const days = daysQuery.data?.days ?? [];
   const today = daysQuery.data?.today ?? '';
@@ -40,7 +41,7 @@ export function useEventParticipantCertificates(eventId?: string | null) {
       if (!eventId || !day) throw new Error('Select an event day.');
       return eventCertificates.saveDay(eventId, { participantId: target.participantId, ticketId: target.ticketId }, day, present);
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['event-attendance-days', eventId] }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ['event-attendance-days', eventId] }), qc.invalidateQueries({ queryKey: ['issued-event-certificates', eventId] })]),
     onError: error => toast.error(apiErrorMessage(error, 'Could not update daily attendance')),
   });
   const issueAt = daysQuery.data?.certificateIssueAt;
@@ -54,20 +55,26 @@ export function useEventParticipantCertificates(eventId?: string | null) {
     </div>}
     {issueAt && <p className="text-xs text-muted-foreground">
       {new Date(issueAt) > new Date()
-        ? `Certificates will be issued after ${new Date(issueAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}. Review attendance before then.`
+        ? `Staff can download eligible certificates after the event ends. Automatic emails are scheduled after ${new Date(issueAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}. Review attendance before then.`
         : 'Certificates are awaiting automatic issuance.'}
     </p>}
   </div>;
-  function attendeeActions(target: Target) {
-    const id = certificateIds.get(target.key);
-    if (!eventId || (!id && days.length < 2)) return null;
-    return <div className="flex flex-wrap items-center gap-2">
-      {days.length > 1 && target.present !== false && <label className="flex items-center gap-2 text-xs">
+  const showCertificates = Boolean(eventId && feature && canDownload);
+  function dailyAttendance(target: Target) {
+    if (!eventId || days.length < 2 || target.present === false) return null;
+    return <label className="flex items-center gap-2 whitespace-nowrap text-xs">
         <Checkbox checked={checkIns.has(target.key)} disabled={!canEdit || !day || day > today || !!daysQuery.data?.finalizedAt || markDay.isPending}
           onCheckedChange={checked => markDay.mutate({ target, present: checked === true })} /> Present that day
-      </label>}
-      {id && <CertificateDownloadButton path={`/events/${eventId}/certificates/${id}`} />}
-    </div>;
+    </label>;
   }
-  return { dayPicker, attendeeActions, day, availableDays };
+  function certificateAction(target: Target) {
+    const id = certificateIds.get(target.key);
+    if (!showCertificates) return null;
+    if (id) return <CertificateDownloadButton path={`/events/${eventId}/certificates/${id}`} />;
+    if (certificates.isError) return <button type="button" className="text-xs text-destructive underline" onClick={() => void certificates.refetch()}>Retry</button>;
+    if (certificates.isLoading) return <span className="text-xs text-muted-foreground">Loading…</span>;
+    if (issueAt && Date.now() < new Date(issueAt).getTime() - 3600000) return <span className="text-xs text-muted-foreground">After event ends</span>;
+    return <span className="text-xs text-muted-foreground">{issueAt || daysQuery.data?.finalizedAt ? 'Not eligible' : 'Unavailable'}</span>;
+  }
+  return { dayPicker, dailyAttendance, certificateAction, showCertificates, day, availableDays };
 }
