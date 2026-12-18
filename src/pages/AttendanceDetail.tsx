@@ -165,6 +165,10 @@ export default function AttendanceDetailPage() {
       ticketNumber: participant.eventTicket?.ticketNumber || '',
       ticketCategory: participant.eventTicket ? participant.eventTicket.categoryName || 'Standard' : '',
       ticketAffiliation: participant.eventTicket ? formatTicketAffiliation(participant.eventTicket) : '',
+      registrationType: participant.eventTicket?.attendeeAffiliation === 'listed_member' ? 'Listed member'
+        : participant.eventTicket?.attendeeAffiliation === 'ministry_member' ? 'Ministry member'
+          : participant.eventTicket?.attendeeAffiliation === 'guest' ? 'Guest' : '',
+      registeredChurch: participant.eventTicket?.attendeeChurchName || '',
     };
   };
   const churchOptions = Array.from(
@@ -221,6 +225,8 @@ export default function AttendanceDetailPage() {
       ticketNumber: meta.ticketNumber || '',
       ticketCategory: meta.ticketCategory,
       ticketAffiliation: meta.ticketAffiliation,
+      registrationType: meta.registrationType,
+      registeredChurch: meta.registeredChurch,
       method: participant.checkInMethod.replace(/_/g, ' '),
       status: participant.status,
       checkedInAt: new Date(participant.checkedInAt).toLocaleString(),
@@ -271,6 +277,29 @@ export default function AttendanceDetailPage() {
     { label: 'Attendance ID', key: 'attendanceId' },
     { label: 'Participant ID', key: 'participantId' },
   ];
+  const participantPdfHeaders = [
+    { label: 'Attendee', key: 'name' },
+    { label: 'Contact', key: 'contact' },
+    { label: 'Gender', key: 'gender' },
+    { label: 'Age', key: 'age' },
+    { label: 'Age group', key: 'ageGroup' },
+    { label: 'Attendee type', key: 'type' },
+    { label: 'Member type', key: 'memberType' },
+    { label: 'Home church', key: 'homeChurch' },
+    { label: 'Attendance church', key: 'ticketChurch' },
+    ...(record.eventId ? [
+      { label: 'Ticket number', key: 'ticketNumber' },
+      { label: 'Category', key: 'ticketCategory' },
+      { label: 'Registration type', key: 'registrationType' },
+      { label: 'Registered church', key: 'registeredChurch' },
+    ] : []),
+    { label: 'First time', key: 'guestFirstTime' },
+    { label: 'New convert', key: 'isNewConvert' },
+    { label: 'Check-in method', key: 'method' },
+    { label: 'Status', key: 'status' },
+    { label: 'Checked in', key: 'checkedInAt' },
+  ];
+  const participantColumnCount = 13 + (record.eventId ? 3 : 0) + (eventCertificates.showCertificates ? 1 : 0);
 
   return (
       <div className="min-w-0 space-y-6">
@@ -353,7 +382,7 @@ export default function AttendanceDetailPage() {
         </Card>
       </div>
 
-      <Card>
+      <Card className="min-w-0 max-w-full">
         <CardHeader className="space-y-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -369,7 +398,10 @@ export default function AttendanceDetailPage() {
                 data={participantExportData}
                 filename={`attendance-participants-${record.id}`}
                 headers={participantExportHeaders}
-                pdfTitle={`${record.serviceType} Attendance Participants`}
+                pdfHeaders={participantPdfHeaders}
+                pdfOrientation="landscape"
+                pdfWideTable
+                pdfTitle={`${record.event?.title || record.service?.title || record.serviceType} — Attendance report`}
                 summary={participantExportSummary}
               />
               <Input aria-label="Search attendees" placeholder="Search name, email, phone or ticket" value={search} onChange={e => setSearch(e.target.value)} />
@@ -416,7 +448,7 @@ export default function AttendanceDetailPage() {
             </div>
           </div>
         </CardHeader>
-        <CardContent className="space-y-4 p-4 pt-0 sm:p-0">
+        <CardContent className="min-w-0 max-w-full space-y-4 p-4 pt-0 sm:p-0">
           <div className="hidden">
             {participantsLoading ? (
               <div className="rounded-lg border p-6 text-center text-sm text-muted-foreground">Loading participants...</div>
@@ -450,12 +482,11 @@ export default function AttendanceDetailPage() {
               <div className="rounded-lg border p-6 text-center text-sm text-muted-foreground">No participants match the filters.</div>
             )}
           </div>
-          <div className="min-w-0 max-w-full overflow-x-auto">
+          <div className="min-w-0 max-w-full">
             <Table className="min-w-[1400px]">
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
-                  {eventCertificates.showCertificates && <TableHead className="whitespace-nowrap">Certificate</TableHead>}
                   <TableHead>Contact</TableHead>
                   <TableHead>Gender</TableHead>
                   <TableHead>Age</TableHead>
@@ -466,19 +497,24 @@ export default function AttendanceDetailPage() {
                   <TableHead>Home Church</TableHead>
                   <TableHead>Ticket Church</TableHead>
                   <TableHead>Ticket</TableHead>
+                  {record.eventId && <>
+                    <TableHead>Category</TableHead>
+                    <TableHead>Registration type</TableHead>
+                    <TableHead>Registered church</TableHead>
+                  </>}
                   <TableHead>Method</TableHead>
                   <TableHead className="text-right">Checked In</TableHead>
+                  {eventCertificates.showCertificates && <TableHead className="sticky right-0 z-10 whitespace-nowrap border-l bg-card">Certificate</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {participantsLoading ? (
-                  <TableRow><TableCell colSpan={eventCertificates.showCertificates ? 14 : 13} className="py-10 text-center text-muted-foreground">Loading participants...</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={participantColumnCount} className="py-10 text-center text-muted-foreground">Loading participants...</TableCell></TableRow>
                 ) : filteredParticipants.length ? filteredParticipants.map(participant => {
                   const meta = getParticipantMeta(participant);
                   return (
                     <TableRow key={participant.id}>
                       <TableCell className="font-medium">{meta.name}</TableCell>
-                      {eventCertificates.showCertificates && <TableCell className="whitespace-nowrap">{eventCertificates.certificateAction(attendeeCertificateTarget(participant))}</TableCell>}
                       <TableCell className="text-sm text-muted-foreground">{meta.contact}</TableCell>
                       <TableCell className="text-sm capitalize text-muted-foreground">{meta.gender || '-'}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">{meta.ageLabel || '-'}</TableCell>
@@ -491,20 +527,25 @@ export default function AttendanceDetailPage() {
                       <TableCell className="text-sm text-muted-foreground">{meta.homeChurch || '-'}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">{meta.attendanceChurch || '-'}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">
-                        {meta.ticketNumber ? <div className="w-36 space-y-1" title={[meta.ticketNumber, meta.ticketCategory, meta.ticketAffiliation].filter(Boolean).join(' · ')}>
+                        {meta.ticketNumber ? <div className="w-36">
                           <p className="truncate font-mono text-xs" title={meta.ticketNumber}>{meta.ticketNumber}</p>
-                          {meta.ticketCategory && <Badge variant="outline" className="max-w-full truncate font-normal">{meta.ticketCategory}</Badge>}
                         </div> : '—'}
                       </TableCell>
+                      {record.eventId && <>
+                        <TableCell className="whitespace-nowrap">{meta.ticketCategory || '—'}</TableCell>
+                        <TableCell className="whitespace-nowrap">{meta.registrationType || '—'}</TableCell>
+                        <TableCell className="min-w-40 text-sm text-muted-foreground">{meta.registeredChurch || '—'}</TableCell>
+                      </>}
                       <TableCell className="text-sm text-muted-foreground">{participant.checkInMethod.replace(/_/g, ' ')}</TableCell>
                       <TableCell className="text-right text-sm text-muted-foreground">
                         {new Date(participant.checkedInAt).toLocaleString()}
                         {eventCertificates.dailyAttendance(attendeeCertificateTarget(participant))}
                       </TableCell>
+                      {eventCertificates.showCertificates && <TableCell className="sticky right-0 z-10 whitespace-nowrap border-l bg-card">{eventCertificates.certificateAction(attendeeCertificateTarget(participant))}</TableCell>}
                     </TableRow>
                   );
                 }) : (
-                  <TableRow><TableCell colSpan={eventCertificates.showCertificates ? 14 : 13} className="py-10 text-center text-muted-foreground">No participants match the filters.</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={participantColumnCount} className="py-10 text-center text-muted-foreground">No participants match the filters.</TableCell></TableRow>
                 )}
               </TableBody>
             </Table>

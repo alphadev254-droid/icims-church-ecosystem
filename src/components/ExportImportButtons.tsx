@@ -12,6 +12,9 @@ interface ExportImportButtonsProps {
   onImport?: (data: any[]) => void;
   pdfTitle?: string;
   pdfColumns?: string[];
+  pdfHeaders?: { label: string; key: string }[];
+  pdfOrientation?: 'portrait' | 'landscape';
+  pdfWideTable?: boolean;
   summary?: { label: string; value: string | number }[];
 }
 
@@ -22,6 +25,9 @@ export function ExportImportButtons({
   onImport,
   pdfTitle,
   pdfColumns,
+  pdfHeaders,
+  pdfOrientation = 'portrait',
+  pdfWideTable = false,
   summary = [],
 }: ExportImportButtonsProps) {
   const getExportValue = (item: any, key: string) => {
@@ -79,11 +85,12 @@ export function ExportImportButtons({
   };
 
   const handleExportPDF = () => {
-    const doc = new jsPDF();
+    const doc = new jsPDF({ orientation: pdfOrientation });
     
     doc.setFontSize(16);
-    doc.text(pdfTitle || filename, 14, 15);
-    let startY = 25;
+    const titleLines = doc.splitTextToSize(pdfTitle || filename, doc.internal.pageSize.getWidth() - 28);
+    doc.text(titleLines, 14, 15);
+    let startY = 19 + titleLines.length * 6;
 
     if (summary.length) {
       autoTable(doc, {
@@ -96,16 +103,18 @@ export function ExportImportButtons({
       startY = (doc as any).lastAutoTable.finalY + 8;
     }
     
-    const columns = pdfColumns || headers.map(h => h.label);
+    const fields = pdfHeaders || headers;
+    const columns = pdfHeaders ? fields.map(h => h.label) : pdfColumns || fields.map(h => h.label);
     const rows = data.map(item => 
-      headers.map(h => getExportValue(item, h.key))
+      fields.map(h => getExportValue(item, h.key))
     );
 
     autoTable(doc, {
       head: [columns],
       body: rows,
       startY,
-      styles: { fontSize: 8 },
+      styles: { fontSize: 8, ...(pdfWideTable ? { cellWidth: 'wrap' as const, overflow: 'linebreak' as const, cellPadding: 2 } : {}) },
+      ...(pdfWideTable ? { horizontalPageBreak: true, horizontalPageBreakRepeat: 0, horizontalPageBreakBehaviour: 'immediately' as const } : {}),
       headStyles: { fillColor: [41, 128, 185] }
     });
 

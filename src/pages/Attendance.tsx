@@ -438,6 +438,27 @@ export default function AttendancePage() {
               { label: 'Notes', key: 'notes' },
             ]}
             pdfTitle={`${activityLabel} Attendance Report`}
+            pdfOrientation={isEventAttendance ? 'landscape' : 'portrait'}
+            pdfWideTable={isEventAttendance}
+            pdfHeaders={isEventAttendance ? [
+              { label: 'Date', key: 'date' },
+              { label: 'Church', key: 'church' },
+              { label: 'Event', key: 'activity' },
+              { label: 'Attendees', key: 'totalAttendees' },
+              { label: 'Source', key: 'source' },
+              { label: 'Male', key: 'male' },
+              { label: 'Female', key: 'female' },
+              { label: 'Children', key: 'children' },
+              { label: 'Youth', key: 'youth' },
+              { label: 'Young adults', key: 'youngAdults' },
+              { label: 'Adults', key: 'adults' },
+              { label: 'Seniors', key: 'seniors' },
+              { label: 'Visitors', key: 'visitors' },
+              { label: 'Ministry guests', key: 'ministryMemberGuests' },
+              { label: 'First timers', key: 'firstTimeVisitors' },
+              { label: 'New converts', key: 'newConverts' },
+              { label: 'Notes', key: 'notes' },
+            ] : undefined}
           />
           {canStartAttendance && (
             <Button

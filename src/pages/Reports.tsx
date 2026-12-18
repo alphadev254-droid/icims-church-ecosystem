@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { dashboardService } from '@/services/dashboard';
 import { membersService } from '@/services/members';
 import { givingService } from '@/services/giving';
-import { attendanceService } from '@/services/attendance';
+import { attendanceService, type AttendanceParticipant } from '@/services/attendance';
 import { kpiService, KPI, CreateKPIData } from '@/services/kpi';
 import { churchesService } from '@/services/churches';
 import { transactionsService } from '@/services/transactions';
@@ -32,6 +32,63 @@ import { ReportAutomationsDialog } from '@/components/reports/ReportAutomationsD
 import type { ReportType } from '@/services/reportAutomations';
 
 type ReportCellValue = string | number | boolean | null | undefined;
+
+function eventAttendeeReportRow(record: { date: string; event?: { title: string } | null }, participant: AttendanceParticipant): ReportCellValue[] {
+  const ticket = participant.eventTicket;
+  const person = participant.user || participant.ministryMember;
+  const dob = participant.user?.dateOfBirth ? new Date(participant.user.dateOfBirth) : null;
+  const attendanceDate = new Date(record.date);
+  const age = dob && !Number.isNaN(dob.getTime())
+    ? attendanceDate.getFullYear() - dob.getFullYear() - (attendanceDate.getMonth() < dob.getMonth() || (attendanceDate.getMonth() === dob.getMonth() && attendanceDate.getDate() < dob.getDate()) ? 1 : 0)
+    : null;
+  const ageBracket = participant.guestAgeBracket || (age === null || age < 0 ? '' : age <= 12 ? '0-12' : age <= 17 ? '13-17' : age <= 35 ? '18-35' : age <= 59 ? '36-59' : '60+');
+  const registrationType = ticket?.attendeeAffiliation === 'listed_member' ? 'Listed member'
+    : ticket?.attendeeAffiliation === 'ministry_member' ? 'Ministry member'
+      : ticket?.attendeeAffiliation === 'guest' ? 'Guest' : '';
+  return [
+    record.event?.title || 'Event',
+    attendanceDate.toLocaleDateString(),
+    person ? `${person.firstName} ${person.lastName}` : participant.guestName,
+    person?.email || participant.guestEmail,
+    person?.phone || participant.guestPhone,
+    participant.user?.gender || participant.guestGender,
+    age !== null && age >= 0 ? age : '',
+    ageBracket,
+    participant.user ? 'Member' : participant.ministryMember ? 'Ministry member guest' : 'Guest',
+    person?.memberType,
+    participant.user?.church?.name || participant.ministryMember?.church?.name,
+    ticket?.church?.name || participant.sourceChurch?.name,
+    ticket?.ticketNumber,
+    ticket ? ticket.categoryName || 'Standard' : '',
+    registrationType,
+    ticket?.attendeeChurchName,
+    participant.status,
+    participant.checkInMethod.replace(/_/g, ' '),
+    participant.checkedInAt ? new Date(participant.checkedInAt).toLocaleString() : '',
+    participant.guestFirstTime ? 'Yes' : 'No',
+    participant.isNewConvert ? 'Yes' : 'No',
+  ];
+}
+
+async function loadEventAttendeeReportRows(records: { id: string; date: string; event?: { title: string } | null }[]) {
+  const rows: ReportCellValue[][] = [];
+  for (let index = 0; index < records.length; index += 4) {
+    const results = await Promise.all(records.slice(index, index + 4).map(async record => {
+      const participants: AttendanceParticipant[] = [];
+      let page = 1;
+      let totalPages = 1;
+      do {
+        const response = await attendanceService.getParticipants(record.id, { page, limit: 1000 });
+        participants.push(...response.data);
+        totalPages = response.pagination.totalPages;
+        page += 1;
+      } while (page <= totalPages);
+      return participants.map(participant => eventAttendeeReportRow(record, participant));
+    }));
+    rows.push(...results.flat());
+  }
+  return rows;
+}
 
 async function downloadReportWorkbook(
   filename: string,
@@ -102,12 +159,16 @@ async function downloadReportWorkbook(
         extraWorksheet[cellRef].s = rowIndex === 0 ? blueStyle : bodyStyle;
       }
     }
-    extraWorksheet['!cols'] = sheet.headers.map((header, colIndex) => {
+    const extraWidths = sheet.headers.map((header, colIndex) => {
       const maxLength = [header, ...sheet.rows.map(row => String(row[colIndex] ?? ''))]
         .reduce((max, value) => Math.max(max, value.length), 0);
       return { wch: Math.min(Math.max(maxLength + 2, 12), 34) };
     });
-    extraWorksheet['!rows'] = [{ hpt: 24 }, ...sheet.rows.map(() => ({ hpt: 22 }))];
+    extraWorksheet['!cols'] = extraWidths;
+    extraWorksheet['!rows'] = [{ hpt: 30 }, ...sheet.rows.map(row => ({
+      hpt: Math.min(120, Math.max(22, ...row.map((value, index) =>
+        Math.ceil(String(value ?? '').length / Math.max(1, (extraWidths[index]?.wch ?? 12) - 2)) * 15 + 6))),
+    }))];
     XLSX.utils.book_append_sheet(workbook, extraWorksheet, sheet.name.slice(0, 31));
   }
   XLSX.writeFile(workbook, filename);
@@ -522,7 +583,8 @@ export default function ReportsPage() {
             }
             case 'Attendance Report': {
               const p: any = { limit, page, export: true };
-              if (attendanceServiceFilter !== 'all') p.serviceType = attendanceServiceFilter;
+              if (attendanceServiceFilter === 'Event') p.kind = 'event';
+              else if (attendanceServiceFilter !== 'all') p.serviceType = attendanceServiceFilter;
               if (attendanceChurchFilter !== 'all') p.churchId = attendanceChurchFilter;
               if (attendanceStartDate) p.startDate = attendanceStartDate;
               if (attendanceEndDate) p.endDate = attendanceEndDate;
@@ -895,13 +957,15 @@ export default function ReportsPage() {
   const handleExportAttendance = async () => {
     const batchParams = getBatchParams('Attendance Report');
     const params: any = { ...batchParams };
-    if (attendanceServiceFilter !== 'all') params.serviceType = attendanceServiceFilter;
+    const isEventReport = attendanceServiceFilter === 'Event';
+    if (isEventReport) params.kind = 'event';
+    else if (attendanceServiceFilter !== 'all') params.serviceType = attendanceServiceFilter;
     if (attendanceChurchFilter !== 'all') params.churchId = attendanceChurchFilter;
     if (attendanceStartDate) params.startDate = attendanceStartDate;
     if (attendanceEndDate) params.endDate = attendanceEndDate;
     
     const response = await attendanceService.getAll(params);
-    handleBatchResponse('Attendance & Service Report', response);
+    handleBatchResponse('Attendance Report', response);
     const attendance: any[] = Array.isArray(response) ? response : (response as any)?.data ?? [];
     const attendanceTotals = {
       totalAttendees: 0,
@@ -941,6 +1005,7 @@ export default function ReportsPage() {
         new Date(a.date).toLocaleDateString(),
         (a as any).church?.name || '',
         a.serviceType,
+        ...(isEventReport ? [a.event?.title || 'Event'] : []),
         a.totalAttendees.toString(),
         checkedInParticipants.toString(),
         ((a as any).maleCount ?? 0).toString(),
@@ -962,6 +1027,7 @@ export default function ReportsPage() {
         'TOTAL',
         '',
         '',
+        ...(isEventReport ? [''] : []),
         formatReportAmount(attendanceTotals.totalAttendees),
         formatReportAmount(attendanceTotals.checkedInParticipants),
         formatReportAmount(attendanceTotals.maleCount),
@@ -978,10 +1044,16 @@ export default function ReportsPage() {
         '',
       ]);
     }
+    const extraSheets = isEventReport ? [{
+      name: 'Event attendees',
+      headers: ['Event', 'Attendance date', 'Attendee', 'Email', 'Phone', 'Gender', 'Age', 'Age bracket', 'Participant type', 'Member type', 'Home church', 'Attendance church', 'Ticket number', 'Ticket category', 'Registration type', 'Registered church', 'Status', 'Check-in method', 'Checked in', 'First time', 'New convert'],
+      rows: await loadEventAttendeeReportRows(attendance),
+    }] : [];
     await downloadReportWorkbook(
-      'attendance-report.xlsx',
+      isEventReport ? 'event-attendance-report.xlsx' : 'attendance-report.xlsx',
       attendanceRows,
-      ['Date', 'Church', 'Service Type', 'Total', 'Checked-in Participants', 'Male', 'Female', 'Children', 'Youth', 'Young Adults', 'Adults', 'Seniors', 'Visitors', 'First Time Visitors', 'Ministry Member Guests', 'New Converts', 'Notes'],
+      ['Date', 'Church', 'Service Type', ...(isEventReport ? ['Event'] : []), 'Total', 'Checked-in Participants', 'Male', 'Female', 'Children', 'Youth', 'Young Adults', 'Adults', 'Seniors', 'Visitors', 'First Time Visitors', 'Ministry Member Guests', 'New Converts', 'Notes'],
+      extraSheets,
     );
   };
 
