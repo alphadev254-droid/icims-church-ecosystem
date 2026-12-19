@@ -333,6 +333,7 @@ export default function AttendancePage() {
   }
 
   const totalRecords = records.length;
+  const eventCount = new Set(records.map(record => record.eventId || record.id)).size;
   const activityLabel = isEventAttendance ? 'Event' : 'Service';
   const totalAttendees = records.reduce((s, r) => s + r.totalAttendees, 0);
   const savedRecords = records.filter(record => record.source !== 'ticket_roster');
@@ -344,7 +345,8 @@ export default function AttendancePage() {
   const totalMinistryMemberGuests = savedRecords.reduce((s, r) => s + getMinistryMemberGuestCount(r), 0);
   const totalNewConverts = savedRecords.reduce((s, r) => s + (r.newConverts ?? 0), 0);
   const totalFirstTimeVisitors = savedRecords.reduce((s, r) => s + getFirstTimeVisitorCount(r), 0);
-  const avgAttendance = totalRecords ? Math.round(totalAttendees / totalRecords) : 0;
+  const averageDenominator = isEventAttendance ? eventCount : totalRecords;
+  const avgAttendance = averageDenominator ? Math.round(totalAttendees / averageDenominator) : 0;
   const summaryAvailable = !isLoading && !historyError;
   const breakdownAvailable = summaryAvailable && (ticketOnlyRecords === 0 || savedRecords.length > 0);
   const attendanceLinks = myLinks.filter(link => {
@@ -472,7 +474,15 @@ export default function AttendancePage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 sm:gap-4">
+      {isEventAttendance ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5 sm:gap-4">
+        {[
+          { label: 'Events tracked', value: summaryAvailable ? eventCount : '—', icon: CalendarClock },
+          { label: 'Recorded attendance', value: summaryAvailable ? totalAttendees : '—', icon: Users },
+          { label: 'Average per event', value: summaryAvailable ? avgAttendance : '—', icon: TrendingUp },
+          { label: 'External visitors', value: breakdownAvailable ? totalVisitors : '—', icon: UserPlus },
+          { label: 'Ministry member guests', value: breakdownAvailable ? totalMinistryMemberGuests : '—', icon: Users },
+        ].map(({ label, value, icon: Icon }) => <Card key={label}><CardHeader className="flex flex-row items-center justify-between pb-2"><CardTitle className="text-xs font-medium text-muted-foreground sm:text-sm">{label}</CardTitle><Icon className="h-4 w-4 shrink-0 text-muted-foreground" /></CardHeader><CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{value}</div></CardContent></Card>)}
+      </div> : <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 sm:gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium text-muted-foreground sm:text-sm">{isEventAttendance ? 'Total Attendance' : 'Attendance Records'}</CardTitle>
@@ -515,7 +525,7 @@ export default function AttendancePage() {
           </CardHeader>
           <CardContent><div className="font-heading text-xl font-bold sm:text-2xl">{breakdownAvailable ? totalFirstTimeVisitors : '—'}</div></CardContent>
         </Card>
-      </div>
+      </div>}
 
       {ticketOnlyRecords > 0 && (
         <p className="text-xs text-muted-foreground">

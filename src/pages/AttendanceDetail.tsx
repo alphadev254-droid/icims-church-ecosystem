@@ -217,6 +217,15 @@ export default function AttendanceDetailPage() {
   const filteredTrueVisitorCount = filteredParticipants.filter(p => getParticipantMeta(p).isTrueVisitor).length;
   const filteredFirstTimeVisitorCount = filteredParticipants.filter(p => getParticipantMeta(p).isTrueVisitor && p.guestFirstTime).length;
   const filteredNewConvertCount = filteredParticipants.filter(p => p.isNewConvert).length;
+  const dailyAttendanceCounts = eventCertificates.days.map(day => ({
+    day,
+    count: new Set(participants.filter(person => eventCertificates.dayStatus(attendeeCertificateTarget(person), day) === 'Present').map(person => attendeeCertificateTarget(person).key)).size,
+  }));
+  const eventAttendees = [...new Map(participants.filter(person => eventCertificates.days.some(day => eventCertificates.dayStatus(attendeeCertificateTarget(person), day) === 'Present')).map(person => [attendeeCertificateTarget(person).key, person])).values()];
+  const uniqueEventAttendees = eventAttendees.length;
+  const totalDayCheckIns = dailyAttendanceCounts.reduce((total, day) => total + day.count, 0);
+  const completedAllDays = new Set(participants.filter(person => eventCertificates.days.length > 0 && eventCertificates.daysAttended(attendeeCertificateTarget(person)) === eventCertificates.days.length).map(person => attendeeCertificateTarget(person).key)).size;
+  const eventSummaryReady = !participantsLoading && eventCertificates.days.length > 0;
   const participantExportSummary = [
     { label: 'Total participants', value: filteredParticipants.length },
     { label: 'Male', value: filteredMaleCount },
@@ -225,6 +234,7 @@ export default function AttendanceDetailPage() {
     { label: 'First time visitors', value: filteredFirstTimeVisitorCount },
     { label: 'Ministry member guests', value: filteredMinistryMemberGuestCount },
     { label: 'New converts', value: filteredNewConvertCount },
+    ...eventCertificates.days.map(day => ({ label: `${day} check-ins`, value: new Set(filteredParticipants.filter(person => eventCertificates.dayStatus(attendeeCertificateTarget(person), day) === 'Present').map(person => attendeeCertificateTarget(person).key)).size })),
   ];
   const dailyHeaders = eventCertificates.days.flatMap(day => [
     { label: `${day} status`, key: `day_${day}` },
@@ -364,7 +374,19 @@ export default function AttendanceDetailPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-9">
+      {record.eventId ? <div className="space-y-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+          {[
+            { label: 'Unique attendees', value: uniqueEventAttendees },
+            { label: 'Daily check-ins', value: totalDayCheckIns },
+            { label: 'Attended all days', value: completedAllDays },
+            { label: 'External visitors', value: eventAttendees.filter(person => getParticipantMeta(person).isTrueVisitor).length },
+            { label: 'Ministry member guests', value: eventAttendees.filter(person => getParticipantMeta(person).isMinistryMemberGuest).length },
+            ...(eventCertificates.showCertificates ? [{ label: 'Certificates available', value: eventAttendees.filter(person => eventCertificates.certificateStatus(attendeeCertificateTarget(person)) === 'Available').length }] : [{ label: 'Event days', value: eventCertificates.days.length }]),
+          ].map(item => <Card key={item.label}><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">{item.label}</CardTitle></CardHeader><CardContent className="font-heading text-2xl font-bold">{eventSummaryReady ? item.value : '—'}</CardContent></Card>)}
+        </div>
+        {!!dailyAttendanceCounts.length && <Card><CardHeader className="pb-3"><CardTitle className="text-base">Attendance by day</CardTitle></CardHeader><CardContent className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">{dailyAttendanceCounts.map(({ day, count }) => <button key={day} type="button" disabled={!eventCertificates.availableDays.includes(day)} onClick={() => setDayFilter(current => current === day ? 'all' : day)} className={`rounded-md border p-3 text-left ${dayFilter === day ? 'border-primary bg-muted' : 'hover:bg-muted/40'}`}><p className="text-xs text-muted-foreground">{new Date(day).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}</p><p className="mt-1 text-lg font-semibold">{eventCertificates.availableDays.includes(day) ? (eventSummaryReady ? count : '—') : 'Upcoming'}</p></button>)}</CardContent></Card>}
+      </div> : <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-9">
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Total</CardTitle></CardHeader>
           <CardContent className="flex items-center justify-between">
@@ -411,7 +433,7 @@ export default function AttendanceDetailPage() {
           <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Female</CardTitle></CardHeader>
           <CardContent className="font-heading text-2xl font-bold">{femaleCount}</CardContent>
         </Card>
-      </div>
+      </div>}
 
       <Card className="min-w-0 max-w-full">
         <CardHeader className="space-y-4">
