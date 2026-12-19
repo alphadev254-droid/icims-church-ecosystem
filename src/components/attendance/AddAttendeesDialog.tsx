@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { attendanceService, type AttendanceRecord } from '@/services/attendance';
+import { eventCertificates } from '@/services/event-certificates';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -43,15 +44,11 @@ export function AddAttendeesDialog({
   record,
   open,
   initialTab = 'members',
-  eventDays = [],
-  initialEventDay,
   onClose,
 }: {
   record: AttendanceRecord;
   open: boolean;
   initialTab?: 'members' | 'guest';
-  eventDays?: string[];
-  initialEventDay?: string;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
@@ -66,8 +63,15 @@ export function AddAttendeesDialog({
   const [debouncedInviterQuery, setDebouncedInviterQuery] = useState('');
   const [inviterOpen, setInviterOpen] = useState(false);
   const [selectedEventDay, setSelectedEventDay] = useState('');
+  const daysQuery = useQuery({
+    queryKey: ['event-attendance-days', record.eventId],
+    queryFn: () => eventCertificates.getDays(record.eventId!),
+    enabled: open && Boolean(record.eventId),
+  });
+  const eventDays = daysQuery.data?.days.filter(day => day <= daysQuery.data!.today) ?? [];
   const eventDay = eventDays.includes(selectedEventDay) ? selectedEventDay
-    : initialEventDay && eventDays.includes(initialEventDay) ? initialEventDay : eventDays.at(-1);
+    : eventDays.at(-1);
+  const canMarkAttendance = !record.eventId || Boolean(eventDay && !daysQuery.isError && !daysQuery.data?.finalizedAt);
 
   useEffect(() => {
     setTab(initialTab);
@@ -167,8 +171,12 @@ export function AddAttendeesDialog({
         <DialogHeader>
           <DialogTitle className="font-heading">Check in manually</DialogTitle>
         </DialogHeader>
-        {eventDays.length > 1 && <div className="max-w-xs space-y-1">
-          <Label htmlFor="manual-attendance-day">Day to mark present</Label>
+        {record.eventId && daysQuery.isLoading && <p className="text-sm text-muted-foreground">Loading event days…</p>}
+        {record.eventId && daysQuery.isError && <div className="flex items-center gap-2 text-sm text-destructive">Could not load event days.<Button variant="outline" size="sm" onClick={() => void daysQuery.refetch()}>Retry</Button></div>}
+        {record.eventId && daysQuery.data && !eventDays.length && <p className="text-sm text-muted-foreground">This event has not started yet.</p>}
+        {record.eventId && daysQuery.data?.finalizedAt && <p className="text-sm text-muted-foreground">Attendance has been finalized.</p>}
+        {!!eventDays.length && <div className="max-w-xs space-y-1">
+          <Label htmlFor="manual-attendance-day">Attendance date</Label>
           <Select value={eventDay} onValueChange={setSelectedEventDay}>
             <SelectTrigger id="manual-attendance-day"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -263,7 +271,7 @@ export function AddAttendeesDialog({
                 </Button>
                 {pagination && <span className="text-xs text-muted-foreground">Page {pagination.page} of {Math.max(pagination.totalPages, 1)}</span>}
               </div>
-              <Button disabled={!selectedCount || addMembers.isPending} onClick={() => addMembers.mutate()}>
+              <Button disabled={!canMarkAttendance || !selectedCount || addMembers.isPending} onClick={() => addMembers.mutate()}>
                 {addMembers.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UserPlus className="mr-2 h-4 w-4" />}
                 Mark Selected Present
               </Button>
@@ -275,6 +283,7 @@ export function AddAttendeesDialog({
               className="space-y-4"
               onSubmit={(event) => {
                 event.preventDefault();
+                if (!canMarkAttendance) return;
                 if (!visitorForm.guestName.trim()) {
                   toast.error('Guest name is required');
                   return;
@@ -446,7 +455,7 @@ export function AddAttendeesDialog({
               )}
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-                <Button type="submit" disabled={addGuest.isPending}>
+                <Button type="submit" disabled={!canMarkAttendance || addGuest.isPending}>
                   {addGuest.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   {visitorType === 'guest' ? 'Add Guest' : 'Add Ministry Member'}
                 </Button>

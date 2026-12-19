@@ -14,7 +14,7 @@ export type AttendanceDays = {
   today: string;
   finalizedAt?: string | null;
   certificateIssueAt?: string | null;
-  checkIns: { attendeeKey: string; day: string }[];
+  checkIns: { attendeeKey: string; day: string; checkedInAt?: string | null }[];
 };
 
 export function attendanceDayStatus(data: AttendanceDays | undefined, key: string, day: string) {
@@ -22,6 +22,11 @@ export function attendanceDayStatus(data: AttendanceDays | undefined, key: strin
   if (!data.days.includes(day)) return '';
   if (day > data.today) return 'Upcoming';
   return data.checkIns.some(item => item.attendeeKey === key && item.day === day) ? 'Present' : 'Absent';
+}
+
+export function attendanceDayTime(data: AttendanceDays | undefined, key: string, day: string) {
+  const timestamp = data?.checkIns.find(item => item.attendeeKey === key && item.day === day)?.checkedInAt;
+  return timestamp ? new Date(timestamp).toLocaleString() : '';
 }
 type IssuedCertificate = { id: string; attendeeKey: string };
 

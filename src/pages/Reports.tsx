@@ -3,7 +3,7 @@ import { dashboardService } from '@/services/dashboard';
 import { membersService } from '@/services/members';
 import { givingService } from '@/services/giving';
 import { attendanceService, type AttendanceParticipant } from '@/services/attendance';
-import { attendanceDayStatus, eventCertificates, type AttendanceDays } from '@/services/event-certificates';
+import { attendanceDayStatus, attendanceDayTime, eventCertificates, type AttendanceDays } from '@/services/event-certificates';
 import { kpiService, KPI, CreateKPIData } from '@/services/kpi';
 import { churchesService } from '@/services/churches';
 import { transactionsService } from '@/services/transactions';
@@ -65,7 +65,6 @@ function eventAttendeeReportRow(record: { date: string; event?: { title: string 
     ticket?.attendeeChurchName,
     participant.status,
     participant.checkInMethod.replace(/_/g, ' '),
-    participant.checkedInAt ? new Date(participant.checkedInAt).toLocaleString() : '',
     participant.guestFirstTime ? 'Yes' : 'No',
     participant.isNewConvert ? 'Yes' : 'No',
   ];
@@ -99,12 +98,13 @@ async function loadEventAttendeeReportRows(records: { id: string; date: string; 
         if (seen.has(identity)) return [];
         seen.add(identity);
         const statuses = days.map(day => attendanceDayStatus(daily, key, day));
-        return [[...eventAttendeeReportRow(record, participant), ...statuses, statuses.filter(status => status === 'Present').length]];
+        const dailyColumns = days.flatMap((day, index) => [statuses[index], attendanceDayTime(daily, key, day)]);
+        return [[...eventAttendeeReportRow(record, participant), ...dailyColumns, statuses.filter(status => status === 'Present').length]];
       });
     }));
     rows.push(...results.flat());
   }
-  return { rows, headers: [...days, 'Days attended'] };
+  return { rows, headers: [...days.flatMap(day => [`${day} status`, `${day} recorded time`]), 'Days attended'] };
 }
 
 async function downloadReportWorkbook(
@@ -1064,7 +1064,7 @@ export default function ReportsPage() {
     const eventAttendees = isEventReport ? await loadEventAttendeeReportRows(attendance) : null;
     const extraSheets = eventAttendees ? [{
       name: 'Event attendees',
-      headers: ['Event', 'Attendance date', 'Attendee', 'Email', 'Phone', 'Gender', 'Age', 'Age bracket', 'Participant type', 'Member type', 'Home church', 'Attendance church', 'Ticket number', 'Ticket category', 'Registration type', 'Registered church', 'Status', 'Check-in method', 'Checked in', 'First time', 'New convert', ...eventAttendees.headers],
+      headers: ['Event', 'Attendance date', 'Attendee', 'Email', 'Phone', 'Gender', 'Age', 'Age bracket', 'Participant type', 'Member type', 'Home church', 'Attendance church', 'Ticket number', 'Ticket category', 'Registration type', 'Registered church', 'Status', 'Check-in method', 'First time', 'New convert', ...eventAttendees.headers],
       rows: eventAttendees.rows,
     }] : [];
     await downloadReportWorkbook(

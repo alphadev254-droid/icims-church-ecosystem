@@ -226,13 +226,17 @@ export default function AttendanceDetailPage() {
     { label: 'Ministry member guests', value: filteredMinistryMemberGuestCount },
     { label: 'New converts', value: filteredNewConvertCount },
   ];
-  const dailyHeaders = eventCertificates.days.map(day => ({ label: day, key: `day_${day}` }));
+  const dailyHeaders = eventCertificates.days.flatMap(day => [
+    { label: `${day} status`, key: `day_${day}` },
+    { label: `${day} recorded time`, key: `time_${day}` },
+  ]);
   const eventHeaders = dailyHeaders.length ? [...dailyHeaders, { label: 'Days attended', key: 'daysAttended' }, ...(eventCertificates.showCertificates ? [{ label: 'Certificate', key: 'certificate' }] : [])] : [];
   const participantExportData = filteredParticipants.map(participant => {
     const meta = getParticipantMeta(participant);
     const target = attendeeCertificateTarget(participant);
     return {
       ...Object.fromEntries(eventCertificates.days.map(day => [`day_${day}`, eventCertificates.dayStatus(target, day)])),
+      ...Object.fromEntries(eventCertificates.days.map(day => [`time_${day}`, eventCertificates.dayTime(target, day)])),
       daysAttended: eventCertificates.daysAttended(target),
       certificate: eventCertificates.certificateStatus(target),
       name: meta.name,
@@ -288,7 +292,7 @@ export default function AttendanceDetailPage() {
     { label: 'Registered church', key: 'registeredChurch' },
     { label: 'Method', key: 'method' },
     { label: 'Status', key: 'status' },
-    { label: 'Checked In', key: 'checkedInAt' },
+    ...(!record.eventId ? [{ label: 'Checked In', key: 'checkedInAt' }] : []),
     ...eventHeaders,
     { label: 'User ID', key: 'userId' },
     { label: 'Guest Name', key: 'guestName' },
@@ -323,10 +327,10 @@ export default function AttendanceDetailPage() {
     { label: 'New convert', key: 'isNewConvert' },
     { label: 'Check-in method', key: 'method' },
     { label: 'Status', key: 'status' },
-    { label: 'Checked in', key: 'checkedInAt' },
+    ...(!record.eventId ? [{ label: 'Checked in', key: 'checkedInAt' }] : []),
     ...eventHeaders,
   ];
-  const participantColumnCount = 13 + (record.eventId ? 3 : 0) + eventCertificates.days.length + (dailyHeaders.length ? 1 : 0) + (eventCertificates.showCertificates ? 2 : 0);
+  const participantColumnCount = 13 + (record.eventId ? 2 : 0) + eventCertificates.days.length + (dailyHeaders.length ? 1 : 0) + (eventCertificates.showCertificates ? 2 : 0);
 
   return (
       <div className="min-w-0 space-y-6">
@@ -419,7 +423,7 @@ export default function AttendanceDetailPage() {
               </CardTitle>
               <p className="mt-1 text-xs text-muted-foreground">{filteredParticipants.length} of {participants.length} shown</p>
               {eventCertificates.days.length > 1 && <div className="mt-3 max-w-sm space-y-1"><label className="text-sm font-medium">Review attendance by day</label><Select value={dayFilter} onValueChange={setDayFilter}><SelectTrigger aria-label="Filter attendance by day"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All event days</SelectItem>{eventCertificates.availableDays.map(day => <SelectItem key={day} value={day}>{new Date(day).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}</SelectItem>)}</SelectContent></Select></div>}
-              {eventCertificates.dayPicker}
+              {eventCertificates.certificateNotice}
             </div>
             <div className="flex flex-col gap-2 sm:items-end">
               <ExportImportButtons
@@ -532,7 +536,7 @@ export default function AttendanceDetailPage() {
                     <TableHead>Registered church</TableHead>
                   </>}
                   <TableHead>Method</TableHead>
-                  <TableHead className="text-right">Checked In</TableHead>
+                  {!record.eventId && <TableHead className="text-right">Checked In</TableHead>}
                   {eventCertificates.days.map(day => <TableHead key={day} className="whitespace-nowrap">{new Date(day).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' })}</TableHead>)}
                   {!!dailyHeaders.length && <TableHead className="whitespace-nowrap">Days attended</TableHead>}
                   {eventCertificates.showCertificates && <><TableHead className="whitespace-nowrap">Certificate</TableHead><TableHead className="text-right">Actions</TableHead></>}
@@ -568,9 +572,9 @@ export default function AttendanceDetailPage() {
                         <TableCell className="min-w-40 text-sm text-muted-foreground">{meta.registeredChurch || '—'}</TableCell>
                       </>}
                       <TableCell className="text-sm text-muted-foreground">{participant.checkInMethod.replace(/_/g, ' ')}</TableCell>
-                      <TableCell className="text-right text-sm text-muted-foreground">
+                      {!record.eventId && <TableCell className="text-right text-sm text-muted-foreground">
                         {new Date(participant.checkedInAt).toLocaleString()}
-                      </TableCell>
+                      </TableCell>}
                       {eventCertificates.days.map(day => <TableCell key={day}>{eventCertificates.dailyAttendance(attendeeCertificateTarget(participant), day)}</TableCell>)}
                       {!!dailyHeaders.length && <TableCell className="whitespace-nowrap">{eventCertificates.daysAttended(attendeeCertificateTarget(participant))}/{eventCertificates.days.length}</TableCell>}
                       {eventCertificates.showCertificates && <>
@@ -602,8 +606,6 @@ export default function AttendanceDetailPage() {
         <AddAttendeesDialog
           record={record}
           open={addOpen}
-          eventDays={eventCertificates.availableDays}
-          initialEventDay={eventCertificates.day}
           onClose={() => setAddOpen(false)}
         />
       )}
