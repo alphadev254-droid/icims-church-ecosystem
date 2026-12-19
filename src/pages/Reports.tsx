@@ -3,6 +3,7 @@ import { dashboardService } from '@/services/dashboard';
 import { membersService } from '@/services/members';
 import { givingService } from '@/services/giving';
 import { attendanceService, type AttendanceParticipant } from '@/services/attendance';
+import { attendanceMethodLabel } from '@/lib/attendance-method';
 import { attendanceDayStatus, attendanceDayTime, eventCertificates, type AttendanceDays } from '@/services/event-certificates';
 import { kpiService, KPI, CreateKPIData } from '@/services/kpi';
 import { churchesService } from '@/services/churches';
@@ -55,16 +56,17 @@ function eventAttendeeReportRow(record: { date: string; event?: { title: string 
     participant.user?.gender || participant.guestGender,
     age !== null && age >= 0 ? age : '',
     ageBracket,
-    participant.user ? 'Member' : participant.ministryMember ? 'Ministry member guest' : 'Guest',
+    registrationType || 'Not specified',
     person?.memberType,
     participant.user?.church?.name || participant.ministryMember?.church?.name,
     ticket?.church?.name || participant.sourceChurch?.name,
     ticket?.ticketNumber,
     ticket ? ticket.categoryName || 'Standard' : '',
-    registrationType,
+    person ? `${person.firstName} ${person.lastName}`.trim() : 'No match',
+    person?.church?.name || '',
     ticket?.attendeeChurchName,
     participant.status,
-    participant.checkInMethod.replace(/_/g, ' '),
+    attendanceMethodLabel(participant.checkInMethod),
     participant.guestFirstTime ? 'Yes' : 'No',
     participant.isNewConvert ? 'Yes' : 'No',
   ];
@@ -1064,7 +1066,7 @@ export default function ReportsPage() {
     const eventAttendees = isEventReport ? await loadEventAttendeeReportRows(attendance) : null;
     const extraSheets = eventAttendees ? [{
       name: 'Event attendees',
-      headers: ['Event', 'Attendance date', 'Attendee', 'Email', 'Phone', 'Gender', 'Age', 'Age bracket', 'Participant type', 'Member type', 'Home church', 'Attendance church', 'Ticket number', 'Ticket category', 'Registration type', 'Registered church', 'Status', 'Check-in method', 'First time', 'New convert', ...eventAttendees.headers],
+      headers: ['Event', 'Attendance date', 'Attendee', 'Email', 'Phone', 'Gender', 'Age', 'Age bracket', 'Registration type', 'Member type', 'Home church', 'Attendance church', 'Ticket number', 'Ticket category', 'Matched member', 'Matched member branch', 'Registered church', 'Status', 'Check-in method', 'First time', 'New convert', ...eventAttendees.headers],
       rows: eventAttendees.rows,
     }] : [];
     await downloadReportWorkbook(

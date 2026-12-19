@@ -14,6 +14,7 @@ export type AttendanceDays = {
   today: string;
   finalizedAt?: string | null;
   certificateIssueAt?: string | null;
+  certificateEligibility?: { requiredDays: number | null } | null;
   checkIns: { attendeeKey: string; day: string; checkedInAt?: string | null }[];
 };
 

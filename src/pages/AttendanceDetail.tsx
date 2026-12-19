@@ -20,6 +20,7 @@ import { ExportImportButtons } from '@/components/ExportImportButtons';
 import { formatTicketAffiliation } from '@/lib/ticket-affiliation';
 import { useEventParticipantCertificates } from '@/components/attendance/EventParticipantCertificates';
 import type { AttendanceParticipant } from '@/services/attendance';
+import { attendanceMethodLabel } from '@/lib/attendance-method';
 
 export default function AttendanceDetailPage() {
   const { id = '' } = useParams();
@@ -152,7 +153,9 @@ export default function AttendanceDetailPage() {
     const memberTypeLabel = participant.user?.memberType
       ? participant.user.memberType
       : participant.ministryMember?.memberType || '';
-    const participantType = participant.user
+    const matchedMember = participant.user || participant.ministryMember;
+    const ticketType = participant.eventTicket?.attendeeAffiliation;
+    const participantType = record.eventId ? (ticketType === 'listed_member' ? 'Listed church member' : ticketType === 'ministry_member' ? 'Ministry member' : ticketType === 'guest' ? 'Guest' : 'Not specified') : participant.user
       ? isMinistryMemberGuest ? 'Ministry member guest' : 'Member'
       : isMinistryMemberGuest
         ? 'Ministry member guest'
@@ -166,6 +169,8 @@ export default function AttendanceDetailPage() {
       ageGroupLabel: getAgeGroupLabel(participant.user ? memberAgeMeta?.ageBracket || '' : getAgeBracket(null, participant.guestAgeBracket)),
       memberTypeLabel,
       participantType,
+      matchedName: matchedMember ? `${matchedMember.firstName} ${matchedMember.lastName}`.trim() : '',
+      matchedBranch: matchedMember?.church?.name || '',
       isMinistryMemberGuest,
       isTrueVisitor: !participant.user && !isMinistryMemberGuest,
       homeChurchId,
@@ -256,6 +261,8 @@ export default function AttendanceDetailPage() {
       ageBracket: meta.ageBracket || '',
       ageGroup: meta.ageGroupLabel || '',
       type: meta.participantType,
+      matchedName: meta.matchedName,
+      matchedBranch: meta.matchedBranch,
       memberType: meta.memberTypeLabel || '',
       homeChurch: meta.homeChurch || '',
       homeChurchId: meta.homeChurchId || '',
@@ -265,7 +272,7 @@ export default function AttendanceDetailPage() {
       ticketAffiliation: meta.ticketAffiliation,
       registrationType: meta.registrationType,
       registeredChurch: meta.registeredChurch,
-      method: participant.checkInMethod.replace(/_/g, ' '),
+      method: attendanceMethodLabel(participant.checkInMethod),
       status: participant.status,
       checkedInAt: new Date(participant.checkedInAt).toLocaleString(),
       userId: participant.userId || '',
@@ -291,7 +298,9 @@ export default function AttendanceDetailPage() {
     { label: 'Age', key: 'age' },
     { label: 'Age Bracket', key: 'ageBracket' },
     { label: 'Age Group', key: 'ageGroup' },
-    { label: 'Type', key: 'type' },
+    { label: record.eventId ? 'Registration type' : 'Type', key: 'type' },
+    { label: 'Matched member', key: 'matchedName' },
+    { label: 'Matched member branch', key: 'matchedBranch' },
     { label: 'Member Type', key: 'memberType' },
     { label: 'Home Church', key: 'homeChurch' },
     { label: 'Home Church ID', key: 'homeChurchId' },
@@ -323,7 +332,9 @@ export default function AttendanceDetailPage() {
     { label: 'Gender', key: 'gender' },
     { label: 'Age', key: 'age' },
     { label: 'Age group', key: 'ageGroup' },
-    { label: 'Attendee type', key: 'type' },
+    { label: record.eventId ? 'Registration type' : 'Attendee type', key: 'type' },
+    { label: 'Matched member', key: 'matchedName' },
+    { label: 'Matched member branch', key: 'matchedBranch' },
     { label: 'Member type', key: 'memberType' },
     { label: 'Home church', key: 'homeChurch' },
     { label: 'Attendance church', key: 'ticketChurch' },
@@ -382,7 +393,7 @@ export default function AttendanceDetailPage() {
             { label: 'Attended all days', value: completedAllDays },
             { label: 'External visitors', value: eventAttendees.filter(person => getParticipantMeta(person).isTrueVisitor).length },
             { label: 'Ministry member guests', value: eventAttendees.filter(person => getParticipantMeta(person).isMinistryMemberGuest).length },
-            ...(eventCertificates.showCertificates ? [{ label: 'Certificates available', value: eventAttendees.filter(person => eventCertificates.certificateStatus(attendeeCertificateTarget(person)) === 'Available').length }] : [{ label: 'Event days', value: eventCertificates.days.length }]),
+            ...(eventCertificates.showCertificates ? [{ label: 'Eligible for certificate', value: eventAttendees.filter(person => eventCertificates.certificateStatus(attendeeCertificateTarget(person)) === 'Eligible').length }] : [{ label: 'Event days', value: eventCertificates.days.length }]),
           ].map(item => <Card key={item.label}><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">{item.label}</CardTitle></CardHeader><CardContent className="font-heading text-2xl font-bold">{eventSummaryReady ? item.value : '—'}</CardContent></Card>)}
         </div>
         {!!dailyAttendanceCounts.length && <Card><CardHeader className="pb-3"><CardTitle className="text-base">Attendance by day</CardTitle></CardHeader><CardContent className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">{dailyAttendanceCounts.map(({ day, count }) => <button key={day} type="button" disabled={!eventCertificates.availableDays.includes(day)} onClick={() => setDayFilter(current => current === day ? 'all' : day)} className={`rounded-md border p-3 text-left ${dayFilter === day ? 'border-primary bg-muted' : 'hover:bg-muted/40'}`}><p className="text-xs text-muted-foreground">{new Date(day).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}</p><p className="mt-1 text-lg font-semibold">{eventCertificates.availableDays.includes(day) ? (eventSummaryReady ? count : '—') : 'Upcoming'}</p></button>)}</CardContent></Card>}
@@ -546,7 +557,7 @@ export default function AttendanceDetailPage() {
                   <TableHead>Gender</TableHead>
                   <TableHead>Age</TableHead>
                   <TableHead>Age Group</TableHead>
-                  <TableHead>Type</TableHead>
+                  <TableHead>{record.eventId ? 'Registration type' : 'Type'}<p className="mt-1 text-xs font-normal">{record.eventId ? 'Affiliation selected on ticket' : 'Attendee affiliation'}</p></TableHead>
                   <TableHead>New Convert</TableHead>
                   <TableHead>Member Type</TableHead>
                   <TableHead>Home Church</TableHead>
@@ -554,10 +565,10 @@ export default function AttendanceDetailPage() {
                   <TableHead>Ticket</TableHead>
                   {record.eventId && <>
                     <TableHead>Category</TableHead>
-                    <TableHead>Registration type</TableHead>
+                    <TableHead>Matched member<p className="mt-1 text-xs font-normal">User account and branch</p></TableHead>
                     <TableHead>Registered church</TableHead>
                   </>}
-                  <TableHead>Method</TableHead>
+                  <TableHead>Check-in method<p className="mt-1 text-xs font-normal">How attendance was recorded</p></TableHead>
                   {!record.eventId && <TableHead className="text-right">Checked In</TableHead>}
                   {eventCertificates.days.map(day => <TableHead key={day} className="whitespace-nowrap">{new Date(day).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' })}</TableHead>)}
                   {!!dailyHeaders.length && <TableHead className="whitespace-nowrap">Days attended</TableHead>}
@@ -590,10 +601,10 @@ export default function AttendanceDetailPage() {
                       </TableCell>
                       {record.eventId && <>
                         <TableCell className="whitespace-nowrap">{meta.ticketCategory || '—'}</TableCell>
-                        <TableCell className="whitespace-nowrap">{meta.registrationType || '—'}</TableCell>
+                        <TableCell className="min-w-48"><p className="font-medium">{meta.matchedName || 'No match'}</p>{meta.matchedName && <p className="mt-1 text-xs text-muted-foreground">{meta.matchedBranch || 'Branch unavailable'}</p>}</TableCell>
                         <TableCell className="min-w-40 text-sm text-muted-foreground">{meta.registeredChurch || '—'}</TableCell>
                       </>}
-                      <TableCell className="text-sm text-muted-foreground">{participant.checkInMethod.replace(/_/g, ' ')}</TableCell>
+                      <TableCell className="whitespace-nowrap text-sm text-muted-foreground">{attendanceMethodLabel(participant.checkInMethod)}</TableCell>
                       {!record.eventId && <TableCell className="text-right text-sm text-muted-foreground">
                         {new Date(participant.checkedInAt).toLocaleString()}
                       </TableCell>}

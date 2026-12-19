@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { useRole } from '@/hooks/useRole';
 import { useHasFeature } from '@/hooks/usePackageFeatures';
 import { PACKAGE_FEATURES } from '@/lib/package-features';
-import { attendanceDayStatus, attendanceDayTime, downloadCertificate, eventCertificates } from '@/services/event-certificates';
+import { downloadCertificate, eventCertificates } from '@/services/event-certificates';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Download } from 'lucide-react';
 
@@ -18,6 +18,7 @@ export function useEventParticipantCertificates(eventId?: string | null) {
   const daysQuery = useQuery({
     queryKey: ['event-attendance-days', eventId], queryFn: () => eventCertificates.getDays(eventId!),
     enabled: Boolean(eventId && canReadAttendance),
+    refetchInterval: 30_000,
   });
   const certificates = useQuery({
     queryKey: ['issued-event-certificates', eventId], queryFn: () => eventCertificates.listIssued(eventId!),
@@ -37,19 +38,36 @@ export function useEventParticipantCertificates(eventId?: string | null) {
     </p>
   </div>;
   const showCertificates = Boolean(eventId && feature && canDownload);
-  const dayStatus = (target: Target, date: string) => attendanceDayStatus(daysQuery.data, target.key, date);
-  const dayTime = (target: Target, date: string) => attendanceDayTime(daysQuery.data, target.key, date);
-  const daysAttended = (target: Target) => days.filter(date => dayStatus(target, date) === 'Present').length;
+  const attendanceIndex = useMemo(() => {
+    const byAttendee = new Map<string, Map<string, string | null>>();
+    for (const checkIn of daysQuery.data?.checkIns ?? []) {
+      let dates = byAttendee.get(checkIn.attendeeKey);
+      if (!dates) {
+        dates = new Map();
+        byAttendee.set(checkIn.attendeeKey, dates);
+      }
+      dates.set(checkIn.day, checkIn.checkedInAt ? new Date(checkIn.checkedInAt).toLocaleString() : null);
+    }
+    return byAttendee;
+  }, [daysQuery.data]);
+  const dayStatus = (target: Target, date: string) => {
+    if (!daysQuery.data) return 'Unavailable';
+    if (date > today) return 'Upcoming';
+    return attendanceIndex.get(target.key)?.has(date) ? 'Present' : 'Absent';
+  };
+  const dayTime = (target: Target, date: string) => attendanceIndex.get(target.key)?.get(date) || '';
+  const daysAttended = (target: Target) => attendanceIndex.get(target.key)?.size ?? 0;
   function dailyAttendance(target: Target, date: string) {
     const status = dayStatus(target, date);
-    return <div className="whitespace-nowrap text-xs"><span className={status === 'Present' ? 'font-medium text-foreground' : 'text-muted-foreground'}>{status}</span>{status === 'Present' && <div className="mt-1 text-muted-foreground">{dayTime(target, date) ? `Recorded ${dayTime(target, date)}` : 'Time unavailable'}</div>}</div>;
+    return <div className="whitespace-nowrap text-xs"><span className={status === 'Present' ? 'font-medium text-foreground' : 'text-muted-foreground'}>{status}</span>{status === 'Present' && <div className="mt-1 text-muted-foreground">{dayTime(target, date) || 'Time unavailable'}</div>}</div>;
   }
   function certificateStatus(target: Target) {
-    if (certificateIds.has(target.key)) return 'Available';
-    if (certificates.isError) return 'Unavailable';
-    if (certificates.isLoading) return 'Loading…';
-    if (issueAt && Date.now() < new Date(issueAt).getTime() - 3600000) return 'After event ends';
-    return issueAt || daysQuery.data?.finalizedAt ? 'Not eligible' : 'Unavailable';
+    if (certificateIds.has(target.key)) return 'Eligible';
+    if (daysQuery.isLoading) return 'Loading…';
+    if (daysQuery.isError) return 'Unavailable';
+    const requiredDays = daysQuery.data?.certificateEligibility?.requiredDays;
+    if (!requiredDays) return 'Unavailable';
+    return daysAttended(target) >= requiredDays ? 'Eligible' : 'Not eligible';
   }
   const download = useMutation({ mutationFn: (id: string) => downloadCertificate(`/events/${eventId}/certificates/${id}`), onError: () => toast.error('Could not download this certificate.') });
   function certificateAction(target: Target) {
