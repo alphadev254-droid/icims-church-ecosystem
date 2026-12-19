@@ -11,7 +11,8 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { ArrowLeft, Camera, Calendar, QrCode, UserCheck, UserPlus, Users } from 'lucide-react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { ArrowLeft, Camera, Calendar, MoreHorizontal, QrCode, UserCheck, UserPlus, Users } from 'lucide-react';
 import { AttendanceQrDialog } from '@/components/attendance/AttendanceQrDialog';
 import { StaffScannerLinkDialog } from '@/components/attendance/StaffScannerLinkDialog';
 import { AddAttendeesDialog } from '@/components/attendance/AddAttendeesDialog';
@@ -32,7 +33,8 @@ export default function AttendanceDetailPage() {
   const [genderFilter, setGenderFilter] = useState('all');
   const [ageFilter, setAgeFilter] = useState('all');
   const [churchFilter, setChurchFilter] = useState('all');
-  const [participantTypeFilter, setParticipantTypeFilter] = useState<'all' | 'visitors' | 'ministry_member_guests' | 'new_converts'>('all');
+  const [dayFilter, setDayFilter] = useState('all');
+  const [participantTypeFilter, setParticipantTypeFilter] = useState<'all' | 'members' | 'visitors' | 'ministry_member_guests' | 'new_converts'>('all');
   const canUpdate = hasPermission('attendance:update');
 
   const { data: record, isLoading } = useQuery({
@@ -48,8 +50,15 @@ export default function AttendanceDetailPage() {
   });
 
   const { data: participantsResponse, isLoading: participantsLoading } = useQuery({
-    queryKey: ['attendance-participants', id, participantTypeFilter],
-    queryFn: () => attendanceService.getParticipants(id, { limit: 1000, participantType: participantTypeFilter }),
+    queryKey: ['attendance-participants', id, 'all'],
+    queryFn: async () => {
+      const first = await attendanceService.getParticipants(id, { page: 1, limit: 1000 });
+      for (let page = 2; page <= first.pagination.totalPages; page++) {
+        const next = await attendanceService.getParticipants(id, { page, limit: 1000 });
+        first.data.push(...next.data);
+      }
+      return first;
+    },
     enabled: !!id,
   });
 
@@ -137,6 +146,7 @@ export default function AttendanceDetailPage() {
     const attendanceChurchName = participant.sourceChurch?.name || participant.eventTicket?.church?.name || homeChurchName || '';
     const isMinistryMemberGuest = Boolean(
       participant.ministryMember ||
+      (!participant.user && (participant.eventTicket?.attendeeAffiliation === 'listed_member' || participant.eventTicket?.attendeeAffiliation === 'ministry_member')) ||
       (participant.user && userHomeChurchId && userHomeChurchId !== record.churchId)
     );
     const memberTypeLabel = participant.user?.memberType
@@ -144,7 +154,7 @@ export default function AttendanceDetailPage() {
       : participant.ministryMember?.memberType || '';
     const participantType = participant.user
       ? isMinistryMemberGuest ? 'Ministry member guest' : 'Member'
-      : participant.ministryMember
+      : isMinistryMemberGuest
         ? 'Ministry member guest'
         : 'Guest';
     return {
@@ -157,7 +167,7 @@ export default function AttendanceDetailPage() {
       memberTypeLabel,
       participantType,
       isMinistryMemberGuest,
-      isTrueVisitor: !participant.user && !participant.ministryMember,
+      isTrueVisitor: !participant.user && !isMinistryMemberGuest,
       homeChurchId,
       homeChurch: homeChurchName,
       attendanceChurchId,
@@ -175,17 +185,25 @@ export default function AttendanceDetailPage() {
     participants.reduce((map, participant) => {
       const meta = getParticipantMeta(participant);
       if (meta.attendanceChurchId && meta.attendanceChurch) map.set(meta.attendanceChurchId, meta.attendanceChurch);
+      if (meta.homeChurchId && meta.homeChurch) map.set(meta.homeChurchId, meta.homeChurch);
+      if (meta.registeredChurch && !Array.from(map.values()).some(name => name.trim().toLowerCase() === meta.registeredChurch.trim().toLowerCase())) {
+        map.set(`registered:${meta.registeredChurch.trim().toLowerCase()}`, meta.registeredChurch);
+      }
       return map;
     }, new Map<string, string>(selectableChurches.map(church => [church.id, church.name])))
   ).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+  const selectedChurchName = churchOptions.find(church => church.id === churchFilter)?.name.trim().toLowerCase();
+  const query = search.trim().toLowerCase();
+  const phoneQuery = query.replace(/\D/g, '');
   const filteredParticipants = participants.filter(participant => {
     const meta = getParticipantMeta(participant);
-    const genderMatches = genderFilter === 'all' || meta.gender === genderFilter;
+    const genderMatches = genderFilter === 'all' || meta.gender.toLowerCase() === genderFilter;
     const ageMatches = ageFilter === 'all' || meta.ageBracket === ageFilter;
-    const churchMatches = churchFilter === 'all' || meta.attendanceChurchId === churchFilter;
-    const query = search.trim().toLowerCase();
-    const matches = !query || [meta.name, meta.contact, meta.ticketNumber, participant.user?.email, participant.user?.phone, participant.guestEmail, participant.guestPhone].some(value => value?.toLowerCase().includes(query));
-    return genderMatches && ageMatches && churchMatches && matches;
+    const churchMatches = churchFilter === 'all' || meta.attendanceChurchId === churchFilter || meta.homeChurchId === churchFilter || Boolean(selectedChurchName && meta.registeredChurch.trim().toLowerCase() === selectedChurchName);
+    const typeMatches = participantTypeFilter === 'all' || (participantTypeFilter === 'members' && meta.participantType === 'Member') || (participantTypeFilter === 'visitors' && meta.isTrueVisitor) || (participantTypeFilter === 'ministry_member_guests' && meta.isMinistryMemberGuest) || (participantTypeFilter === 'new_converts' && participant.isNewConvert);
+    const dayMatches = dayFilter === 'all' || eventCertificates.dayStatus(attendeeCertificateTarget(participant), dayFilter) === 'Present';
+    const matches = !query || [meta.name, meta.contact, meta.ticketNumber, participant.user?.email, participant.user?.phone, participant.guestEmail, participant.guestPhone, participant.ministryMember?.firstName, participant.ministryMember?.lastName, participant.ministryMember?.email, participant.ministryMember?.phone].some(value => value?.toLowerCase().includes(query)) || (phoneQuery.length >= 3 && /^[\d+\s().-]+$/.test(query) && [participant.user?.phone, participant.guestPhone, participant.ministryMember?.phone].some(phone => phone?.replace(/\D/g, '').includes(phoneQuery)));
+    return genderMatches && ageMatches && churchMatches && typeMatches && dayMatches && matches;
   });
   const qrCount = record._count?.participants ?? participantsResponse?.pagination.total ?? 0;
   const maleCount = participants.filter(p => getParticipantMeta(p).gender === 'male').length;
@@ -208,9 +226,15 @@ export default function AttendanceDetailPage() {
     { label: 'Ministry member guests', value: filteredMinistryMemberGuestCount },
     { label: 'New converts', value: filteredNewConvertCount },
   ];
+  const dailyHeaders = eventCertificates.days.map(day => ({ label: day, key: `day_${day}` }));
+  const eventHeaders = dailyHeaders.length ? [...dailyHeaders, { label: 'Days attended', key: 'daysAttended' }, ...(eventCertificates.showCertificates ? [{ label: 'Certificate', key: 'certificate' }] : [])] : [];
   const participantExportData = filteredParticipants.map(participant => {
     const meta = getParticipantMeta(participant);
+    const target = attendeeCertificateTarget(participant);
     return {
+      ...Object.fromEntries(eventCertificates.days.map(day => [`day_${day}`, eventCertificates.dayStatus(target, day)])),
+      daysAttended: eventCertificates.daysAttended(target),
+      certificate: eventCertificates.certificateStatus(target),
       name: meta.name,
       contact: meta.contact,
       gender: meta.gender || '',
@@ -260,10 +284,12 @@ export default function AttendanceDetailPage() {
     { label: 'Ticket / Attendance Church', key: 'ticketChurch' },
     { label: 'Ticket Number', key: 'ticketNumber' },
     { label: 'Ticket Category', key: 'ticketCategory' },
-    { label: 'Ticket Affiliation', key: 'ticketAffiliation' },
+    { label: 'Registration type', key: 'registrationType' },
+    { label: 'Registered church', key: 'registeredChurch' },
     { label: 'Method', key: 'method' },
     { label: 'Status', key: 'status' },
     { label: 'Checked In', key: 'checkedInAt' },
+    ...eventHeaders,
     { label: 'User ID', key: 'userId' },
     { label: 'Guest Name', key: 'guestName' },
     { label: 'Guest Email', key: 'guestEmail' },
@@ -298,8 +324,9 @@ export default function AttendanceDetailPage() {
     { label: 'Check-in method', key: 'method' },
     { label: 'Status', key: 'status' },
     { label: 'Checked in', key: 'checkedInAt' },
+    ...eventHeaders,
   ];
-  const participantColumnCount = 13 + (record.eventId ? 3 : 0) + (eventCertificates.showCertificates ? 1 : 0);
+  const participantColumnCount = 13 + (record.eventId ? 3 : 0) + eventCertificates.days.length + (dailyHeaders.length ? 1 : 0) + (eventCertificates.showCertificates ? 2 : 0);
 
   return (
       <div className="min-w-0 space-y-6">
@@ -391,6 +418,7 @@ export default function AttendanceDetailPage() {
                 Attended People
               </CardTitle>
               <p className="mt-1 text-xs text-muted-foreground">{filteredParticipants.length} of {participants.length} shown</p>
+              {eventCertificates.days.length > 1 && <div className="mt-3 max-w-sm space-y-1"><label className="text-sm font-medium">Review attendance by day</label><Select value={dayFilter} onValueChange={setDayFilter}><SelectTrigger aria-label="Filter attendance by day"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All event days</SelectItem>{eventCertificates.availableDays.map(day => <SelectItem key={day} value={day}>{new Date(day).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}</SelectItem>)}</SelectContent></Select></div>}
               {eventCertificates.dayPicker}
             </div>
             <div className="flex flex-col gap-2 sm:items-end">
@@ -398,6 +426,7 @@ export default function AttendanceDetailPage() {
                 data={participantExportData}
                 filename={`attendance-participants-${record.id}`}
                 headers={participantExportHeaders}
+                excel={Boolean(record.eventId)}
                 pdfHeaders={participantPdfHeaders}
                 pdfOrientation="landscape"
                 pdfWideTable
@@ -410,6 +439,7 @@ export default function AttendanceDetailPage() {
                   <SelectTrigger><SelectValue placeholder="Type" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All people</SelectItem>
+                    <SelectItem value="members">Members</SelectItem>
                     <SelectItem value="visitors">Visitors</SelectItem>
                     <SelectItem value="ministry_member_guests">Ministry member guests</SelectItem>
                     <SelectItem value="new_converts">New converts</SelectItem>
@@ -474,7 +504,6 @@ export default function AttendanceDetailPage() {
                     {meta.ticketNumber && <span className="col-span-2">Ticket: <strong className="text-foreground">{meta.ticketNumber} · {meta.ticketCategory}</strong></span>}
                     {meta.ticketAffiliation && <span className="col-span-2">Affiliation: <strong className="text-foreground">{meta.ticketAffiliation}</strong></span>}
                     <span className="col-span-2">Checked in: {new Date(participant.checkedInAt).toLocaleString()}</span>
-                    <div className="col-span-2">{eventCertificates.dailyAttendance(attendeeCertificateTarget(participant))}{eventCertificates.certificateAction(attendeeCertificateTarget(participant))}</div>
                   </div>
                 </div>
               );
@@ -504,7 +533,9 @@ export default function AttendanceDetailPage() {
                   </>}
                   <TableHead>Method</TableHead>
                   <TableHead className="text-right">Checked In</TableHead>
-                  {eventCertificates.showCertificates && <TableHead className="sticky right-0 z-10 whitespace-nowrap border-l bg-card">Certificate</TableHead>}
+                  {eventCertificates.days.map(day => <TableHead key={day} className="whitespace-nowrap">{new Date(day).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' })}</TableHead>)}
+                  {!!dailyHeaders.length && <TableHead className="whitespace-nowrap">Days attended</TableHead>}
+                  {eventCertificates.showCertificates && <><TableHead className="whitespace-nowrap">Certificate</TableHead><TableHead className="text-right">Actions</TableHead></>}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -539,9 +570,13 @@ export default function AttendanceDetailPage() {
                       <TableCell className="text-sm text-muted-foreground">{participant.checkInMethod.replace(/_/g, ' ')}</TableCell>
                       <TableCell className="text-right text-sm text-muted-foreground">
                         {new Date(participant.checkedInAt).toLocaleString()}
-                        {eventCertificates.dailyAttendance(attendeeCertificateTarget(participant))}
                       </TableCell>
-                      {eventCertificates.showCertificates && <TableCell className="sticky right-0 z-10 whitespace-nowrap border-l bg-card">{eventCertificates.certificateAction(attendeeCertificateTarget(participant))}</TableCell>}
+                      {eventCertificates.days.map(day => <TableCell key={day}>{eventCertificates.dailyAttendance(attendeeCertificateTarget(participant), day)}</TableCell>)}
+                      {!!dailyHeaders.length && <TableCell className="whitespace-nowrap">{eventCertificates.daysAttended(attendeeCertificateTarget(participant))}/{eventCertificates.days.length}</TableCell>}
+                      {eventCertificates.showCertificates && <>
+                        <TableCell className="whitespace-nowrap">{eventCertificates.certificateStatus(attendeeCertificateTarget(participant))}</TableCell>
+                        <TableCell className="text-right"><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={`Actions for ${meta.name}`}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end">{eventCertificates.certificateAction(attendeeCertificateTarget(participant))}</DropdownMenuContent></DropdownMenu></TableCell>
+                      </>}
                     </TableRow>
                   );
                 }) : (

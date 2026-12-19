@@ -15,6 +15,7 @@ interface ExportImportButtonsProps {
   pdfHeaders?: { label: string; key: string }[];
   pdfOrientation?: 'portrait' | 'landscape';
   pdfWideTable?: boolean;
+  excel?: boolean;
   summary?: { label: string; value: string | number }[];
 }
 
@@ -28,6 +29,7 @@ export function ExportImportButtons({
   pdfHeaders,
   pdfOrientation = 'portrait',
   pdfWideTable = false,
+  excel = false,
   summary = [],
 }: ExportImportButtonsProps) {
   const getExportValue = (item: any, key: string) => {
@@ -122,11 +124,27 @@ export function ExportImportButtons({
     toast.success('PDF exported successfully');
   };
 
+  const handleExportExcel = async () => {
+    try {
+      const XLSX = await import('xlsx');
+      const rows = [headers.map(header => header.label), ...data.map(item => headers.map(header => getExportValue(item, header.key)))];
+      const sheet = XLSX.utils.aoa_to_sheet(rows);
+      sheet['!cols'] = headers.map(({ label }, index) => ({ wch: Math.min(45, Math.max(label.length + 2, ...rows.map(row => row[index].length + 2))) }));
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, sheet, 'Attendance');
+      XLSX.writeFile(workbook, `${filename}.xlsx`);
+      toast.success('Excel exported successfully');
+    } catch {
+      toast.error('Could not export Excel');
+    }
+  };
+
   return (
     <div className="flex min-w-0 flex-wrap gap-1.5">
       <Button variant="outline" size="sm" className="h-8 text-xs gap-1" onClick={handleExportCSV}>
         <Download className="h-3 w-3" /> CSV
       </Button>
+      {excel && <Button variant="outline" size="sm" className="h-8 text-xs gap-1" onClick={handleExportExcel}><Download className="h-3 w-3" /> Excel</Button>}
 
       <Button variant="outline" size="sm" className="h-8 text-xs gap-1" onClick={handleExportPDF}>
         <FileText className="h-3 w-3" /> PDF

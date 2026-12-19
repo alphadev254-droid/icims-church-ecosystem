@@ -8,8 +8,9 @@ import { useRole } from '@/hooks/useRole';
 import { useHasFeature } from '@/hooks/usePackageFeatures';
 import { PACKAGE_FEATURES } from '@/lib/package-features';
 import { apiErrorMessage } from '@/lib/api-error';
-import { eventCertificates } from '@/services/event-certificates';
-import { CertificateDownloadButton } from '@/components/events/CertificateDownloadButton';
+import { attendanceDayStatus, downloadCertificate, eventCertificates } from '@/services/event-certificates';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { Download } from 'lucide-react';
 
 type Target = { key: string; participantId?: string; ticketId?: string; present?: boolean };
 
@@ -23,7 +24,7 @@ export function useEventParticipantCertificates(eventId?: string | null) {
   const [selectedDay, setSelectedDay] = useState('');
   const daysQuery = useQuery({
     queryKey: ['event-attendance-days', eventId], queryFn: () => eventCertificates.getDays(eventId!),
-    enabled: Boolean(eventId && feature && canReadAttendance),
+    enabled: Boolean(eventId && canReadAttendance),
   });
   const certificates = useQuery({
     queryKey: ['issued-event-certificates', eventId], queryFn: () => eventCertificates.listIssued(eventId!),
@@ -33,13 +34,12 @@ export function useEventParticipantCertificates(eventId?: string | null) {
   const days = daysQuery.data?.days ?? [];
   const today = daysQuery.data?.today ?? '';
   const availableDays = days.filter(value => value <= today);
-  const day = days.includes(selectedDay) ? selectedDay : availableDays.at(-1);
+  const day = availableDays.includes(selectedDay) ? selectedDay : availableDays.at(-1);
   const certificateIds = useMemo(() => new Map(certificates.data?.map(item => [item.attendeeKey, item.id])), [certificates.data]);
-  const checkIns = useMemo(() => new Set(daysQuery.data?.checkIns.filter(item => item.day === day).map(item => item.attendeeKey)), [daysQuery.data, day]);
   const markDay = useMutation({
-    mutationFn: ({ target, present }: { target: Target; present: boolean }) => {
-      if (!eventId || !day) throw new Error('Select an event day.');
-      return eventCertificates.saveDay(eventId, { participantId: target.participantId, ticketId: target.ticketId }, day, present);
+    mutationFn: ({ target, date, present }: { target: Target; date: string; present: boolean }) => {
+      if (!eventId) throw new Error('Select an event.');
+      return eventCertificates.saveDay(eventId, { participantId: target.participantId, ticketId: target.ticketId }, date, present);
     },
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ['event-attendance-days', eventId] }), qc.invalidateQueries({ queryKey: ['issued-event-certificates', eventId] })]),
     onError: error => toast.error(apiErrorMessage(error, 'Could not update daily attendance')),
@@ -47,10 +47,10 @@ export function useEventParticipantCertificates(eventId?: string | null) {
   const issueAt = daysQuery.data?.certificateIssueAt;
   const dayPicker = (days.length > 1 || issueAt) && <div className="max-w-sm space-y-2">
     {days.length > 1 && <div className="space-y-1">
-    <Label>Review attendance by day</Label>
+    <Label>Day for manual check-in</Label>
     <Select value={day} onValueChange={setSelectedDay}>
       <SelectTrigger aria-label="Event day"><SelectValue /></SelectTrigger>
-      <SelectContent>{days.map(value => <SelectItem key={value} value={value}>{new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}</SelectItem>)}</SelectContent>
+    <SelectContent>{availableDays.map(value => <SelectItem key={value} value={value}>{new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}</SelectItem>)}</SelectContent>
     </Select>
     </div>}
     {issueAt && <p className="text-xs text-muted-foreground">
@@ -60,21 +60,27 @@ export function useEventParticipantCertificates(eventId?: string | null) {
     </p>}
   </div>;
   const showCertificates = Boolean(eventId && feature && canDownload);
-  function dailyAttendance(target: Target) {
-    if (!eventId || days.length < 2 || target.present === false) return null;
+  const dayStatus = (target: Target, date: string) => attendanceDayStatus(daysQuery.data, target.key, date);
+  const daysAttended = (target: Target) => days.filter(date => dayStatus(target, date) === 'Present').length;
+  function dailyAttendance(target: Target, date: string) {
+    const status = dayStatus(target, date);
+    if (status === 'Upcoming') return <span className="text-xs text-muted-foreground">Upcoming</span>;
     return <label className="flex items-center gap-2 whitespace-nowrap text-xs">
-        <Checkbox checked={checkIns.has(target.key)} disabled={!canEdit || !day || day > today || !!daysQuery.data?.finalizedAt || markDay.isPending}
-          onCheckedChange={checked => markDay.mutate({ target, present: checked === true })} /> Present that day
+        <Checkbox aria-label={`Attendance on ${date}`} checked={status === 'Present'} disabled={!canEdit || target.present === false || !!daysQuery.data?.finalizedAt || markDay.isPending}
+          onCheckedChange={checked => markDay.mutate({ target, date, present: checked === true })} /> {status}
     </label>;
   }
+  function certificateStatus(target: Target) {
+    if (certificateIds.has(target.key)) return 'Available';
+    if (certificates.isError) return 'Unavailable';
+    if (certificates.isLoading) return 'Loading…';
+    if (issueAt && Date.now() < new Date(issueAt).getTime() - 3600000) return 'After event ends';
+    return issueAt || daysQuery.data?.finalizedAt ? 'Not eligible' : 'Unavailable';
+  }
+  const download = useMutation({ mutationFn: (id: string) => downloadCertificate(`/events/${eventId}/certificates/${id}`), onError: () => toast.error('Could not download this certificate.') });
   function certificateAction(target: Target) {
     const id = certificateIds.get(target.key);
-    if (!showCertificates) return null;
-    if (id) return <CertificateDownloadButton path={`/events/${eventId}/certificates/${id}`} />;
-    if (certificates.isError) return <button type="button" className="text-xs text-destructive underline" onClick={() => void certificates.refetch()}>Retry</button>;
-    if (certificates.isLoading) return <span className="text-xs text-muted-foreground">Loading…</span>;
-    if (issueAt && Date.now() < new Date(issueAt).getTime() - 3600000) return <span className="text-xs text-muted-foreground">After event ends</span>;
-    return <span className="text-xs text-muted-foreground">{issueAt || daysQuery.data?.finalizedAt ? 'Not eligible' : 'Unavailable'}</span>;
+    return <DropdownMenuItem disabled={!id || download.isPending} onSelect={() => { if (id) download.mutate(id); }}><Download className="mr-2 h-4 w-4" />Download certificate</DropdownMenuItem>;
   }
-  return { dayPicker, dailyAttendance, certificateAction, showCertificates, day, availableDays };
+  return { dayPicker, dailyAttendance, dayStatus, daysAttended, days, certificateStatus, certificateAction, showCertificates, day, availableDays };
 }

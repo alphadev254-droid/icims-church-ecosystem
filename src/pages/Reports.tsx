@@ -3,6 +3,7 @@ import { dashboardService } from '@/services/dashboard';
 import { membersService } from '@/services/members';
 import { givingService } from '@/services/giving';
 import { attendanceService, type AttendanceParticipant } from '@/services/attendance';
+import { attendanceDayStatus, eventCertificates, type AttendanceDays } from '@/services/event-certificates';
 import { kpiService, KPI, CreateKPIData } from '@/services/kpi';
 import { churchesService } from '@/services/churches';
 import { transactionsService } from '@/services/transactions';
@@ -70,8 +71,15 @@ function eventAttendeeReportRow(record: { date: string; event?: { title: string 
   ];
 }
 
-async function loadEventAttendeeReportRows(records: { id: string; date: string; event?: { title: string } | null }[]) {
+async function loadEventAttendeeReportRows(records: { id: string; date: string; eventId?: string; event?: { id?: string; title: string } | null }[]) {
   const rows: ReportCellValue[][] = [];
+  const eventIds = [...new Set(records.map(record => record.eventId || record.event?.id).filter((id): id is string => Boolean(id)))];
+  const attendanceByEvent = new Map<string, AttendanceDays>();
+  for (let index = 0; index < eventIds.length; index += 4) {
+    await Promise.all(eventIds.slice(index, index + 4).map(async id => attendanceByEvent.set(id, await eventCertificates.getDays(id))));
+  }
+  const days = [...new Set([...attendanceByEvent.values()].flatMap(data => data.days))].sort();
+  const seen = new Set<string>();
   for (let index = 0; index < records.length; index += 4) {
     const results = await Promise.all(records.slice(index, index + 4).map(async record => {
       const participants: AttendanceParticipant[] = [];
@@ -83,11 +91,20 @@ async function loadEventAttendeeReportRows(records: { id: string; date: string; 
         totalPages = response.pagination.totalPages;
         page += 1;
       } while (page <= totalPages);
-      return participants.map(participant => eventAttendeeReportRow(record, participant));
+      const eventId = record.eventId || record.event?.id || record.id;
+      const daily = attendanceByEvent.get(eventId);
+      return participants.flatMap(participant => {
+        const key = participant.userId ? `user:${participant.userId}` : participant.eventTicket ? `ticket:${participant.eventTicket.id}` : `participant:${participant.id}`;
+        const identity = `${eventId}:${key}`;
+        if (seen.has(identity)) return [];
+        seen.add(identity);
+        const statuses = days.map(day => attendanceDayStatus(daily, key, day));
+        return [[...eventAttendeeReportRow(record, participant), ...statuses, statuses.filter(status => status === 'Present').length]];
+      });
     }));
     rows.push(...results.flat());
   }
-  return rows;
+  return { rows, headers: [...days, 'Days attended'] };
 }
 
 async function downloadReportWorkbook(
@@ -1044,10 +1061,11 @@ export default function ReportsPage() {
         '',
       ]);
     }
-    const extraSheets = isEventReport ? [{
+    const eventAttendees = isEventReport ? await loadEventAttendeeReportRows(attendance) : null;
+    const extraSheets = eventAttendees ? [{
       name: 'Event attendees',
-      headers: ['Event', 'Attendance date', 'Attendee', 'Email', 'Phone', 'Gender', 'Age', 'Age bracket', 'Participant type', 'Member type', 'Home church', 'Attendance church', 'Ticket number', 'Ticket category', 'Registration type', 'Registered church', 'Status', 'Check-in method', 'Checked in', 'First time', 'New convert'],
-      rows: await loadEventAttendeeReportRows(attendance),
+      headers: ['Event', 'Attendance date', 'Attendee', 'Email', 'Phone', 'Gender', 'Age', 'Age bracket', 'Participant type', 'Member type', 'Home church', 'Attendance church', 'Ticket number', 'Ticket category', 'Registration type', 'Registered church', 'Status', 'Check-in method', 'Checked in', 'First time', 'New convert', ...eventAttendees.headers],
+      rows: eventAttendees.rows,
     }] : [];
     await downloadReportWorkbook(
       isEventReport ? 'event-attendance-report.xlsx' : 'attendance-report.xlsx',

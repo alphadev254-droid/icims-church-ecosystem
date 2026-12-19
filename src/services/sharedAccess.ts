@@ -1,4 +1,5 @@
 import apiClient from '@/lib/api-client';
+import { isAxiosError } from 'axios';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -80,6 +81,10 @@ export interface PublicAttendanceSubmission {
 
 // ─── Service ───────────────────────────────────────────────────────────────
 
+export function sharedAttendanceUrl(link: { type: string; token: string }) {
+  return `${window.location.origin}/attendance/${link.type === 'attendance_scanner' ? 'scan' : 'enter'}/${link.token}`;
+}
+
 export const sharedAccessService = {
   /** Protected — Generate a new shared access link */
   generateLink: async (dto: GenerateLinkDto): Promise<SharedAccessLink> => {
@@ -119,7 +124,13 @@ export const sharedAccessService = {
 
   /** Public — Validate a token before showing the form */
   validateLink: async (token: string): Promise<ValidateLinkResult> => {
-    const { data } = await apiClient.get(`/public/shared-access/validate/${token}`);
+    let data;
+    try {
+      ({ data } = await apiClient.get(`/public/shared-access/validate/${encodeURIComponent(token)}`));
+    } catch (error) {
+      if (isAxiosError(error) && error.response?.data?.valid === false) return { valid: false, message: error.response.data.message };
+      throw error;
+    }
     if (data.valid && data.data) {
       return {
         valid: true,

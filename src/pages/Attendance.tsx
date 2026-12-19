@@ -4,7 +4,7 @@ import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { attendanceService, type AttendanceRecord } from '@/services/attendance';
 import { eventsService } from '@/services/events';
 import { servicesService } from '@/services/services';
-import { sharedAccessService } from '@/services/sharedAccess';
+import { sharedAccessService, sharedAttendanceUrl } from '@/services/sharedAccess';
 import { churchesService } from '@/services/churches';
 import { useRole } from '@/hooks/useRole';
 import { useAuthStore } from '@/stores/authStore';
@@ -30,7 +30,7 @@ import { dateTimeLocalToIso, toDateTimeLocalInputValue } from '@/lib/date-time';
 import { EditAttendanceForm } from '@/components/attendance/EditAttendanceForm';
 import { AttendanceQrDialog } from '@/components/attendance/AttendanceQrDialog';
 import { AddAttendeesDialog } from '@/components/attendance/AddAttendeesDialog';
-import { digitsInputProps, digitsOnly, sanitizeDigitsInput } from '@/lib/numeric-input';
+import { StaffScannerLinkDialog } from '@/components/attendance/StaffScannerLinkDialog';
 import { ViewAttendanceDialog } from '@/components/attendance/ViewAttendanceDialog';
 import { apiErrorMessage, isForbiddenError } from '@/lib/api-error';
 import { PACKAGE_FEATURES } from '@/lib/package-features';
@@ -54,11 +54,6 @@ export default function AttendancePage() {
   const [addAttendeesRecord, setAddAttendeesRecord] = useState<any | null>(null);
   const [scannerLinkRecord, setScannerLinkRecord] = useState<any | null>(null);
   const [rowLinkMode, setRowLinkMode] = useState<'entry' | 'scanner'>('scanner');
-  const [scannerLink, setScannerLink] = useState('');
-  const [scannerLinkValidFrom, setScannerLinkValidFrom] = useState('');
-  const [scannerLinkExpiresAt, setScannerLinkExpiresAt] = useState('');
-  const [scannerLinkUsageLimit, setScannerLinkUsageLimit] = useState('');
-  const [scannerLinkAccessCode, setScannerLinkAccessCode] = useState('');
   const [linksListOpen, setLinksListOpen] = useState(false);
   const [linkFilter, setLinkFilter] = useState<'all' | 'active' | 'expired' | 'entry' | 'scanner'>('all');
   const [deactivateLinkId, setDeactivateLinkId] = useState<string | null>(null);
@@ -244,20 +239,6 @@ export default function AttendancePage() {
     onError: (err: any) => toast.error(err.response?.data?.message || 'Failed to delete'),
   });
 
-  const generateScannerLinkMutation = useMutation({
-    mutationFn: ({ attendanceId, payload, mode }: { attendanceId: string; payload: any; mode: 'entry' | 'scanner' }) => (
-      mode === 'scanner'
-        ? sharedAccessService.generateScannerLink(attendanceId, payload)
-        : sharedAccessService.generateEntryLink(attendanceId, payload)
-    ),
-    onSuccess: (link, variables) => {
-      toast.success(variables.mode === 'scanner' ? 'Scanner link generated' : 'Attendance link generated');
-      setScannerLink(`${window.location.origin}/attendance/${variables.mode === 'scanner' ? 'scan' : 'enter'}/${link.token}`);
-      qc.invalidateQueries({ queryKey: ['attendance'] });
-      qc.invalidateQueries({ queryKey: ['my-links'] });
-    },
-    onError: (err: any) => toast.error(err.response?.data?.message || 'Failed to generate link'),
-  });
   const canUpdate = hasPermission('attendance:update') && hasAttendanceFeature;
   const canDelete = hasPermission('attendance:update') && hasAttendanceFeature;
   const servicePickerStatus = servicesLoading ? (
@@ -609,8 +590,11 @@ export default function AttendancePage() {
                     <TableBody>
                       {filteredAttendanceLinks.map((link: any) => {
                         const expired = link.expiresAt ? new Date(link.expiresAt).getTime() < Date.now() : false;
-                        const statusLabel = expired ? 'Expired' : link.isActive ? 'Active' : 'Disabled';
-                        const statusVariant = expired || !link.isActive ? 'secondary' : 'default';
+                        const pending = link.validFrom && new Date(link.validFrom).getTime() > Date.now();
+                        const exhausted = link.usageLimit !== null && link.useCount >= link.usageLimit;
+                        const unlinked = link.type === 'attendance_scanner' && !link.attendance?.length;
+                        const statusLabel = unlinked ? 'Unlinked' : !link.isActive ? 'Disabled' : expired ? 'Expired' : exhausted ? 'Limit reached' : pending ? 'Scheduled' : 'Active';
+                        const statusVariant = statusLabel === 'Active' ? 'default' : 'secondary';
                         const typeLabel = link.type === 'attendance_scanner' ? 'Scanner Link' : 'Manual Entry Link';
                         return (
                           <TableRow key={link.id}>
@@ -638,11 +622,11 @@ export default function AttendancePage() {
                                   </Button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end" className="w-40">
-                                  <DropdownMenuItem onClick={() => { navigator.clipboard.writeText(link.url); toast.success('Link copied'); }}>
+                                  <DropdownMenuItem onClick={() => { navigator.clipboard.writeText(sharedAttendanceUrl(link)); toast.success('Link copied'); }}>
                                     <Copy className="mr-2 h-4 w-4" />
                                     Copy
                                   </DropdownMenuItem>
-                                  <DropdownMenuItem onClick={() => window.open(link.url, '_blank', 'noopener,noreferrer')}>
+                                  <DropdownMenuItem onClick={() => window.open(sharedAttendanceUrl(link), '_blank', 'noopener,noreferrer')}>
                                     <Link2 className="mr-2 h-4 w-4" />
                                     Open
                                   </DropdownMenuItem>
@@ -859,12 +843,6 @@ export default function AttendancePage() {
                                     onClick={() => {
                                       setScannerLinkRecord(r);
                                       setRowLinkMode('scanner');
-                                      const existingLink = (r as any).sharedAccessLink;
-                                      setScannerLink(existingLink?.type === 'attendance_scanner' ? `${window.location.origin}/attendance/scan/${existingLink.token}` : '');
-                                      setScannerLinkValidFrom(toDateTimeLocalInputValue(new Date()));
-                                      setScannerLinkExpiresAt(existingLink?.type === 'attendance_scanner' && existingLink.expiresAt ? toDateTimeLocalInputValue(existingLink.expiresAt) : '');
-                                      setScannerLinkUsageLimit('');
-                                      setScannerLinkAccessCode('');
                                     }}
                                   >
                                     <Link2 className="mr-2 h-4 w-4" />
@@ -897,12 +875,6 @@ export default function AttendancePage() {
                                     onClick={() => {
                                       setScannerLinkRecord(r);
                                       setRowLinkMode('entry');
-                                      const existingLink = (r as any).sharedAccessLink;
-                                      setScannerLink(existingLink?.type === 'attendance' ? `${window.location.origin}/attendance/enter/${existingLink.token}` : '');
-                                      setScannerLinkValidFrom(toDateTimeLocalInputValue(new Date()));
-                                      setScannerLinkExpiresAt(existingLink?.type === 'attendance' && existingLink.expiresAt ? toDateTimeLocalInputValue(existingLink.expiresAt) : '');
-                                      setScannerLinkUsageLimit('');
-                                      setScannerLinkAccessCode('');
                                     }}
                                   >
                                     <Link2 className="mr-2 h-4 w-4" />
@@ -1099,62 +1071,7 @@ export default function AttendancePage() {
         />
       )}
 
-      <Dialog open={!!scannerLinkRecord} onOpenChange={open => { if (!open) setScannerLinkRecord(null); }}>
-        <DialogContent className="max-w-md max-h-[90svh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="font-heading">{rowLinkMode === 'scanner' ? 'Staff scanner link' : 'Manual attendance entry link'}</DialogTitle>
-          </DialogHeader>
-          {scannerLink ? (
-            <div className="space-y-4">
-              <p className="text-sm text-muted-foreground">{rowLinkMode === 'scanner' ? 'Share this link with the person scanning attendee QR codes.' : 'Share this link with the person entering manual attendance for this record.'}</p>
-              <div className="rounded-md border bg-muted p-3 text-xs break-all">{scannerLink}</div>
-              <Button className="w-full" onClick={() => { navigator.clipboard.writeText(scannerLink); toast.success(rowLinkMode === 'scanner' ? 'Scanner link copied' : 'Attendance link copied'); }}>
-                <Copy className="mr-2 h-4 w-4" /> Copy Link
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div>
-                <Label>Valid From</Label>
-                <DateTimePicker value={scannerLinkValidFrom} onChange={setScannerLinkValidFrom} placeholder="Pick valid from" presentation="centered" />
-              </div>
-              <div>
-                <Label>Expires At</Label>
-                <DateTimePicker value={scannerLinkExpiresAt} onChange={setScannerLinkExpiresAt} placeholder="Pick expiry time" presentation="centered" />
-              </div>
-              <div>
-                <Label>Usage Limit (optional)</Label>
-                <Input {...digitsInputProps} min="1" placeholder="Leave empty for unlimited" value={scannerLinkUsageLimit} onInput={e => sanitizeDigitsInput(e)} onChange={e => setScannerLinkUsageLimit(digitsOnly(e.target.value))} />
-              </div>
-              <div>
-                <Label>Access Code (optional 4-digit PIN)</Label>
-                <Input type="text" inputMode="numeric" maxLength={4} pattern="[0-9]*" value={scannerLinkAccessCode} onChange={e => setScannerLinkAccessCode(e.target.value.replace(/\D/g, '').slice(0, 4))} />
-              </div>
-              <Button
-                className="w-full bg-accent text-accent-foreground hover:bg-accent/90"
-                disabled={generateScannerLinkMutation.isPending}
-                onClick={() => {
-                  if (!scannerLinkRecord) return;
-                  if (!scannerLinkValidFrom) { toast.error('Please set valid from date'); return; }
-                  if (!scannerLinkExpiresAt) { toast.error('Please set expires at date'); return; }
-                  generateScannerLinkMutation.mutate({
-                    attendanceId: scannerLinkRecord.id,
-                    payload: {
-                      validFrom: new Date(scannerLinkValidFrom).toISOString(),
-                      expiresAt: new Date(scannerLinkExpiresAt).toISOString(),
-                      usageLimit: scannerLinkUsageLimit ? parseInt(scannerLinkUsageLimit) : undefined,
-                      accessCode: scannerLinkAccessCode || undefined,
-                    },
-                    mode: rowLinkMode,
-                  });
-                }}
-              >
-                {generateScannerLinkMutation.isPending ? 'Generating...' : rowLinkMode === 'scanner' ? 'Generate Scanner Link' : 'Generate Attendance Link'}
-              </Button>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      {scannerLinkRecord && <StaffScannerLinkDialog record={scannerLinkRecord} mode={rowLinkMode} onClose={() => setScannerLinkRecord(null)} />}
 
       <AlertDialog open={!!deleteRecord} onOpenChange={open => !open && setDeleteRecord(null)}>
         <AlertDialogContent>

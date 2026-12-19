@@ -18,7 +18,7 @@ apiClient.interceptors.request.use(config => {
 apiClient.interceptors.response.use(
   res => res,
   err => {
-    if (err.response?.status === 401) {
+    if (err.response?.status === 401 && !err.config?.url?.startsWith('/public/shared-access/')) {
       // Avoid circular import — dispatch a custom event the store can listen to
       window.dispatchEvent(new Event('auth:unauthorized'));
     }

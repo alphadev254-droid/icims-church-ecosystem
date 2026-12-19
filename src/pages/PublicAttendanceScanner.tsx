@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Navigate, useParams } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { sharedAccessService } from '@/services/sharedAccess';
 import { Button } from '@/components/ui/button';
@@ -41,12 +42,14 @@ export default function PublicAttendanceScanner() {
     queryKey: ['scanner-link-validation', token],
     queryFn: () => sharedAccessService.validateLink(token),
     enabled: !!token,
+    refetchInterval: 30_000,
   });
 
   const attendanceQuery = useQuery({
-    queryKey: ['scanner-attendance', token],
+    queryKey: ['scanner-attendance', token, accessCode],
     queryFn: () => sharedAccessService.getScannerAttendance(token, accessCode || undefined),
-    enabled: !!token && validation.data?.valid === true && (!validation.data?.hasAccessCode || codeVerified),
+    enabled: !!token && validation.data?.valid === true && validation.data.type === 'attendance_scanner' && (!validation.data?.hasAccessCode || codeVerified),
+    retry: (count, error) => !(isAxiosError(error) && error.response && error.response.status < 500) && count < 2,
   });
   useEffect(() => {
     if (attendanceQuery.data?.event?.requiresTicket) setScanMode('ticket');
@@ -55,6 +58,12 @@ export default function PublicAttendanceScanner() {
   useEffect(() => {
     if (validation.data?.valid && !validation.data.hasAccessCode) setCodeVerified(true);
   }, [validation.data]);
+  useEffect(() => {
+    if (isAxiosError(attendanceQuery.error) && attendanceQuery.error.response?.status === 401) {
+      setCodeVerified(false);
+      setCodeError('Access code has changed or is incorrect. Enter it again.');
+    }
+  }, [attendanceQuery.error]);
 
   const verifyCode = useMutation({
     mutationFn: () => sharedAccessService.verifyCode(token, accessCode),
@@ -113,7 +122,7 @@ export default function PublicAttendanceScanner() {
   const memberSearch = useQuery({
     queryKey: ['public-scanner-member-search', token, debouncedSearch, accessCode],
     queryFn: () => sharedAccessService.searchMembersByScannerLink(token, { q: debouncedSearch, page: 1, limit: 20, accessCode: accessCode || undefined }),
-    enabled: !!token && codeVerified && debouncedSearch.length >= 3,
+    enabled: !!token && Boolean(attendanceQuery.data) && validation.data?.valid === true && codeVerified && debouncedSearch.length >= 3,
   });
 
   const addSelectedMembers = useMutation({
@@ -178,7 +187,7 @@ export default function PublicAttendanceScanner() {
   }, [searchValue]);
   useEffect(() => () => stopCamera(), []);
 
-  const invalid = validation.data && !validation.data.valid;
+  const invalid = !token || validation.data?.valid === false;
   const church = validation.data?.church;
   const attendance = attendanceQuery.data;
   const recentUser = recent?.user;
@@ -206,10 +215,12 @@ export default function PublicAttendanceScanner() {
     return <div className="flex min-h-screen items-center justify-center"><Loader2 className="h-8 w-8 animate-spin" /></div>;
   }
 
-  if (invalid) {
+  if (validation.data?.valid && validation.data.type !== 'attendance_scanner') return <Navigate to={`/attendance/enter/${encodeURIComponent(token)}`} replace />;
+
+  if (invalid || validation.isError) {
     return (
       <div className="flex min-h-screen items-center justify-center p-4">
-        <Alert className="max-w-md"><ShieldAlert className="h-4 w-4" /><AlertDescription>{validation.data?.message || 'Invalid scanner link'}</AlertDescription></Alert>
+        <div className="max-w-md space-y-3"><Alert><ShieldAlert className="h-4 w-4" /><AlertDescription>{validation.data?.message || (validation.isError ? 'Could not verify the scanner link. Check your connection and try again.' : 'Invalid scanner link')}</AlertDescription></Alert><Button onClick={() => void validation.refetch()} disabled={validation.isFetching}>Try again</Button></div>
       </div>
     );
   }
@@ -227,6 +238,10 @@ export default function PublicAttendanceScanner() {
         </Card>
       </div>
     );
+  }
+
+  if (!attendance) {
+    return <div className="flex min-h-screen items-center justify-center p-4"><div className="max-w-md space-y-3">{attendanceQuery.isError ? <><Alert><ShieldAlert className="h-4 w-4" /><AlertDescription>{isAxiosError(attendanceQuery.error) ? attendanceQuery.error.response?.data?.message || 'Could not open attendance.' : 'Could not open attendance.'}</AlertDescription></Alert><Button onClick={() => void attendanceQuery.refetch()}>Try again</Button></> : <Loader2 className="h-8 w-8 animate-spin" />}</div></div>;
   }
 
   return (

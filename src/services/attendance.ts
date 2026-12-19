@@ -47,6 +47,8 @@ export interface AttendanceRecord {
   qrActiveFrom?: string | null;
   qrActiveUntil?: string | null;
   qrRegeneratedAt?: string | null;
+  sharedAccessLink?: { id: string; token: string; type: string; validFrom: string; expiresAt: string; usageLimit: number | null; isActive: boolean } | null;
+  scannerAccessLink?: AttendanceRecord['sharedAccessLink'];
   church?: { id: string; name: string };
   _count?: { visitors: number; participants?: number };
 }

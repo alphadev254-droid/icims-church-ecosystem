@@ -70,6 +70,10 @@ export default function PublicAttendanceEntry() {
     const validate = async () => {
       try {
         const result = await sharedAccessService.validateLink(token);
+        if (result.valid && result.type === 'attendance_scanner') {
+          window.location.replace(`/attendance/scan/${encodeURIComponent(token)}`);
+          return;
+        }
         if (result.valid) {
           setValidationState('valid');
           setLinkInfo(result);

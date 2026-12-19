@@ -9,13 +9,20 @@ export type CertificateSettings = {
   daysField: CertificateField | null;
 };
 export type CertificateConfig = CertificateSettings & { template: string | null; eventDays: string[]; finalizedAt: string | null };
-type AttendanceDays = {
+export type AttendanceDays = {
   days: string[];
   today: string;
   finalizedAt?: string | null;
   certificateIssueAt?: string | null;
   checkIns: { attendeeKey: string; day: string }[];
 };
+
+export function attendanceDayStatus(data: AttendanceDays | undefined, key: string, day: string) {
+  if (!data) return 'Unavailable';
+  if (!data.days.includes(day)) return '';
+  if (day > data.today) return 'Upcoming';
+  return data.checkIns.some(item => item.attendeeKey === key && item.day === day) ? 'Present' : 'Absent';
+}
 type IssuedCertificate = { id: string; attendeeKey: string };
 
 export const eventCertificates = {
